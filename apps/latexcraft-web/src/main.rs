@@ -53,7 +53,8 @@ mod web {
         pub fn new(ctx: &egui::Context) -> Self {
             let opened: Rc<RefCell<VecDeque<OpenedFile>>> = Rc::new(RefCell::new(VecDeque::new()));
             let images: Rc<RefCell<VecDeque<OpenedFile>>> = Rc::new(RefCell::new(VecDeque::new()));
-            let includes: Rc<RefCell<VecDeque<OpenedFile>>> = Rc::new(RefCell::new(VecDeque::new()));
+            let includes: Rc<RefCell<VecDeque<OpenedFile>>> =
+                Rc::new(RefCell::new(VecDeque::new()));
             let save_requested = Rc::new(Cell::new(false));
             let webdav: Rc<RefCell<Option<WebDavAccess>>> = Rc::new(RefCell::new(None));
             let assets: Rc<RefCell<HashMap<String, Vec<u8>>>> =

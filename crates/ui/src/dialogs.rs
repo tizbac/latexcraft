@@ -607,6 +607,13 @@ impl LatexApp {
             }
             DialogKind::Compare => self.compare_output.clear(),
             DialogKind::Preferences => {}
+            DialogKind::Ipa => {
+                self.ipa_kind = "ipa".to_string();
+                self.ipa_content.clear();
+            }
+            DialogKind::CommandBuffer => {
+                self.command_output.clear();
+            }
             DialogKind::DocumentSettings => {
                 self.settings_class = self.doc.header.textclass();
                 self.settings_language = self.doc.header.language();
@@ -1955,6 +1962,28 @@ impl LatexApp {
                 self.dirty = true;
                 self.status = "Inset updated".to_string();
             }
+            DialogKind::Ipa => {
+                let content = self.ipa_content.clone();
+                let mut b = Block::new("Plain Layout");
+                if !content.is_empty() {
+                    b.set_plain_text(&content);
+                }
+                let kind = if self.ipa_kind == "toptiebar" || self.ipa_kind == "bottomtiebar" {
+                    format!("IPADeco {}", self.ipa_kind)
+                } else {
+                    "IPA".to_string()
+                };
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind,
+                    opts: vec!["status open".into()],
+                    blocks: vec![b],
+                    raw_body: Vec::new(),
+                }));
+                self.status = "IPA inset inserted".to_string();
+            }
+            DialogKind::CommandBuffer => {
+                self.dialog = None;
+            }
             DialogKind::DocumentSettings => {
                 let class = self.settings_class.trim().to_string();
                 let lang = self.settings_language.trim().to_string();
@@ -2600,6 +2629,8 @@ impl LatexApp {
             DialogKind::TexInfo => "TeX Information",
             DialogKind::Compare => "Compare",
             DialogKind::Preferences => "Preferences",
+            DialogKind::Ipa => "Insert IPA",
+            DialogKind::CommandBuffer => "Command Buffer",
             DialogKind::Symbols => "Symbols",
             DialogKind::Space => "Insert Space",
             DialogKind::Box => "Insert Box",
@@ -5006,7 +5037,16 @@ impl LatexApp {
                                     ("modtime", "Time (Last Modification)"),
                                     ("fixtime", "Time (Fixed)"),
                                     ("buffer", "File Name / Class"),
+                                    ("package", "Package Availability"),
+                                    ("textclass", "Text Class Availability"),
+                                    ("shortcut", "Keyboard Shortcut"),
+                                    ("shortcuts", "Keyboard Shortcuts"),
+                                    ("menu", "Menu Location"),
+                                    ("icon", "Toolbar Icon"),
+                                    ("lyrc", "Preference Setting"),
+                                    ("l7n", "Localized String"),
                                     ("vcs", "Version Control Revision"),
+                                    ("lyxinfo", "Application Version"),
                                 ] {
                                     if ui
                                         .selectable_label(self.info_type == value, label)
@@ -5673,11 +5713,66 @@ impl LatexApp {
                                 actions.push(Action::CloseDialog);
                             }
                         });
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.spell_output)
-                                .desired_rows(10)
-                                .desired_width(f32::INFINITY),
-                        );
+                        ui.label(RichText::new(&self.spell_output).small().color(self.palette.muted));
+                        let mut remove_word: Option<usize> = None;
+                        if !self.spell_words.is_empty() {
+                            egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                                for (i, word) in self.spell_words.iter().enumerate() {
+                                    if ui
+                                        .selectable_label(self.spell_selected == *word, word)
+                                        .clicked()
+                                    {
+                                        self.spell_selected = word.clone();
+                                        let suggestions = self.backend.spell_suggestions(word);
+                                        self.spell_suggestions = if suggestions.is_empty() {
+                                            format!("{word}: no suggestions")
+                                        } else {
+                                            format!("{word}: {}", suggestions.join(", "))
+                                        };
+                                    }
+                                    let _ = i;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(!self.spell_selected.is_empty(), egui::Button::new("Ignore"))
+                                    .clicked()
+                                {
+                                    self.spell_ignored.push(self.spell_selected.clone());
+                                    if let Some(i) = self
+                                        .spell_words
+                                        .iter()
+                                        .position(|w| *w == self.spell_selected)
+                                    {
+                                        remove_word = Some(i);
+                                    }
+                                    self.spell_selected.clear();
+                                    self.spell_suggestions.clear();
+                                }
+                                if ui.button("Ignore All").clicked() {
+                                    for word in self.spell_words.drain(..) {
+                                        self.spell_ignored.push(word);
+                                    }
+                                    self.spell_selected.clear();
+                                    self.spell_suggestions.clear();
+                                }
+                            });
+                            ui.label(
+                                RichText::new(&self.spell_suggestions)
+                                    .size(11.0)
+                                    .color(self.palette.muted),
+                            );
+                        }
+                        if let Some(i) = remove_word {
+                            self.spell_words.remove(i);
+                        }
+                        if self.spell_words.is_empty() {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut self.spell_output)
+                                    .desired_rows(4)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        }
                     }
                     DialogKind::Thesaurus => {
                         ui.horizontal(|ui| {
@@ -5685,6 +5780,9 @@ impl LatexApp {
                             ui.add(egui::TextEdit::singleline(&mut self.thesaurus_word).desired_width(180.0));
                             if ui.button("Look Up").clicked() {
                                 let w = self.thesaurus_word.trim().to_lowercase();
+                                if let Some(list) = self.backend.thesaurus_lookup(&w) {
+                                    self.thesaurus_output = format!("{w}: {}", list.join(", "));
+                                } else {
                                 let synonyms: Option<&[&str]> = match w.as_str() {
                                     "good" => Some(&["excellent", "fine", "superior", "acceptable"]),
                                     "bad" => Some(&["poor", "inferior", "unfavorable", "wrong"]),
@@ -5707,6 +5805,7 @@ impl LatexApp {
                                     Some(list) => format!("{w}: {}", list.join(", ")),
                                     None => format!("No thesaurus entry found for '{w}'."),
                                 };
+                                }
                             }
                         });
                         ui.add(
@@ -5802,6 +5901,55 @@ impl LatexApp {
                         if ui.button("Close").clicked() {
                             actions.push(Action::CloseDialog);
                         }
+                    }
+                    DialogKind::Ipa => {
+                        ui.horizontal(|ui| {
+                            for (value, label) in [
+                                ("ipa", "IPA text"),
+                                ("toptiebar", "Top tie bar"),
+                                ("bottomtiebar", "Bottom tie bar"),
+                            ] {
+                                if ui.selectable_label(self.ipa_kind == value, label).clicked() {
+                                    self.ipa_kind = value.to_string();
+                                }
+                            }
+                        });
+                        ui.label("IPA content (e.g. phonetic transcription):");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.ipa_content)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("h@l'oU"),
+                        );
+                        ui.label(
+                            RichText::new("Uses the tipa package (\\textipa, \\texttoptiebar, \\textbottomtiebar).")
+                                .small()
+                                .color(self.palette.muted),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::CommandBuffer => {
+                        ui.label("Enter a LaTeXCraft command (for example buffer-write, layout Section, dialog-show document):");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.command_text)
+                                .font(egui::FontId::monospace(12.0))
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("Execute").clicked() {
+                                actions.push(Action::ExecuteCommand);
+                            }
+                            if ui.button("Close").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                        ui.label(RichText::new(&self.command_output).small().color(self.palette.muted));
                     }
                     DialogKind::Find => {}
                     DialogKind::UnsavedChanges { action } => {

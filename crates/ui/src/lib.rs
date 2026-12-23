@@ -109,6 +109,12 @@ pub trait Platform {
     fn spellcheck(&mut self, _text: &str) -> Result<Vec<String>, String> {
         Err("Spell checking is not available in this build.".to_string())
     }
+    fn spell_suggestions(&mut self, _word: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn thesaurus_lookup(&mut self, _word: &str) -> Option<Vec<String>> {
+        None
+    }
     fn check_tex(&mut self, _doc: &Document, _source_dir: Option<&Path>) -> Result<String, String> {
         Err("TeX checking is available in the desktop app.".to_string())
     }
@@ -190,6 +196,8 @@ pub enum DialogKind {
     TexInfo,
     Compare,
     Preferences,
+    Ipa,
+    CommandBuffer,
     UnsavedChanges {
         action: UnsavedAction,
     },
@@ -274,6 +282,12 @@ pub enum Action {
     RunTeXCheck,
     RunCompare,
     NewWindow,
+    OpenNestedEditor {
+        path: Vec<usize>,
+        cell: Option<(usize, usize, usize)>,
+        index: usize,
+    },
+    ExecuteCommand,
     ToggleSplit,
     ApplyDocumentSettings {
         textclass: String,
@@ -314,6 +328,19 @@ pub struct InlineFormulaEdit {
     pub display: bool,
     pub focus_requested: bool,
     pub had_focus: bool,
+}
+
+/// A background document kept in a tab.
+#[derive(Clone)]
+pub struct DocTab {
+    pub doc: Document,
+    pub path: Option<PathBuf>,
+    pub file_name: String,
+    pub dirty: bool,
+    pub undo: Vec<Document>,
+    pub redo: Vec<Document>,
+    pub selected: Option<Vec<usize>>,
+    pub selected_cell: Option<(usize, usize, usize)>,
 }
 
 /// The LaTeXCraft application.
@@ -590,6 +617,18 @@ pub struct LatexApp {
     pub tex_info_text: String,
     pub compare_path: String,
     pub compare_output: String,
+    pub ipa_kind: String,
+    pub ipa_content: String,
+    pub command_text: String,
+    pub command_output: String,
+    pub spell_words: Vec<String>,
+    pub spell_selected: String,
+    pub spell_suggestions: String,
+    pub spell_ignored: Vec<String>,
+    pub show_toolbar_table: bool,
+    pub show_toolbar_review: bool,
+    pub show_toolbar_vcs: bool,
+    pub inactive_docs: Vec<DocTab>,
     allow_close: bool,
 }
 
@@ -882,6 +921,18 @@ impl LatexApp {
             tex_info_text: String::new(),
             compare_path: String::new(),
             compare_output: String::new(),
+            ipa_kind: "ipa".to_string(),
+            ipa_content: String::new(),
+            command_text: String::new(),
+            command_output: String::new(),
+            spell_words: Vec::new(),
+            spell_selected: String::new(),
+            spell_suggestions: String::new(),
+            spell_ignored: Vec::new(),
+            show_toolbar_table: false,
+            show_toolbar_review: false,
+            show_toolbar_vcs: false,
+            inactive_docs: Vec::new(),
             allow_close: false,
         };
         app.rebuild_cache();
@@ -1032,6 +1083,7 @@ impl LatexApp {
         };
         match result {
             Ok(doc) => {
+                self.stash_current();
                 self.doc = doc;
                 self.path = if is_tex { None } else { file.path.clone() };
                 self.file_name = if is_tex {
@@ -1136,7 +1188,59 @@ impl LatexApp {
         }
     }
 
+    fn current_is_meaningful(&self) -> bool {
+        self.path.is_some()
+            || self.dirty
+            || self
+                .doc
+                .blocks
+                .iter()
+                .any(|b| !b.plain_text().trim().is_empty())
+    }
+
+    fn stash_current(&mut self) {
+        if !self.current_is_meaningful() {
+            return;
+        }
+        let tab = DocTab {
+            doc: self.doc.clone(),
+            path: self.path.clone(),
+            file_name: self.file_name.clone(),
+            dirty: self.dirty,
+            undo: self.undo.clone(),
+            redo: self.redo.clone(),
+            selected: self.selected.clone(),
+            selected_cell: self.selected_cell,
+        };
+        self.inactive_docs.push(tab);
+    }
+
+    fn switch_to_tab(&mut self, index: usize) {
+        if index >= self.inactive_docs.len() {
+            return;
+        }
+        let tab = self.inactive_docs[index].clone();
+        let old = DocTab {
+            doc: std::mem::replace(&mut self.doc, tab.doc),
+            path: std::mem::replace(&mut self.path, tab.path),
+            file_name: std::mem::replace(&mut self.file_name, tab.file_name),
+            dirty: std::mem::replace(&mut self.dirty, tab.dirty),
+            undo: std::mem::replace(&mut self.undo, tab.undo),
+            redo: std::mem::replace(&mut self.redo, tab.redo),
+            selected: std::mem::replace(&mut self.selected, tab.selected),
+            selected_cell: std::mem::replace(&mut self.selected_cell, tab.selected_cell),
+        };
+        self.inactive_docs[index] = old;
+        self.focus_prev = None;
+        self.focus_request = None;
+        self.inline_formula = None;
+        self.graphics_target = None;
+        self.rebuild_cache();
+        self.status = format!("Switched to {}", self.file_name);
+    }
+
     fn reset_document(&mut self) {
+        self.stash_current();
         self.doc = Document::new();
         self.path = None;
         self.file_name = "Untitled.lyx".to_string();
@@ -1686,6 +1790,38 @@ impl LatexApp {
                     self.dialog = None;
                     self.status = "Document settings updated".to_string();
                 }
+                Action::OpenNestedEditor { path, cell, index } => {
+                    self.open_nested_editor(path, cell, index);
+                }
+                Action::ExecuteCommand => {
+                    let cmd = self.command_text.trim().to_string();
+                    let actions = vec![match cmd.as_str() {
+                        "buffer-write" | "save" => Action::Save,
+                        "buffer-write-as" | "save-as" => Action::SaveAs,
+                        "buffer-view" => Action::Compile { view: true },
+                        "buffer-update" => Action::Compile { view: false },
+                        "undo" => Action::Undo,
+                        "redo" => Action::Redo,
+                        "buffer-new" | "new" => Action::New,
+                        "file-open" | "open" => Action::Open,
+                        "layout Standard" | "layout" => Action::SetLayout("Standard".into()),
+                        "layout Section" => Action::SetLayout("Section".into()),
+                        "layout Itemize" => Action::SetLayout("Itemize".into()),
+                        "layout Enumerate" => Action::SetLayout("Enumerate".into()),
+                        "dialog-show document" => Action::OpenDialog(DialogKind::DocumentSettings),
+                        "dialog-show character" => Action::OpenDialog(DialogKind::TextProperties),
+                        "dialog-show graphics" => Action::OpenDialog(DialogKind::Graphics),
+                        "dialog-show prefs" | "preferences" => {
+                            Action::OpenDialog(DialogKind::Preferences)
+                        }
+                        other => {
+                            self.status = format!("Unknown command: {other}");
+                            Action::Status(self.status.clone())
+                        }
+                    }];
+                    self.command_output = format!("Executed: {cmd}");
+                    self.handle_actions(ctx, actions);
+                }
                 Action::ToggleSplit => {
                     self.split_view = !self.split_view;
                     self.status = if self.split_view {
@@ -1701,14 +1837,17 @@ impl LatexApp {
                 }
                 Action::RunSpellcheck => match self.backend.spellcheck(&self.doc.plain_text()) {
                     Ok(words) => {
-                        if words.is_empty() {
+                        self.spell_words = words
+                            .into_iter()
+                            .filter(|w| {
+                                !self.spell_ignored.iter().any(|i| i.eq_ignore_ascii_case(w))
+                            })
+                            .collect();
+                        if self.spell_words.is_empty() {
                             self.spell_output = "No spelling mistakes found.".to_string();
                         } else {
-                            self.spell_output = format!(
-                                "Possible misspellings ({}):\n{}",
-                                words.len(),
-                                words.join("\n")
-                            );
+                            self.spell_output =
+                                format!("{} word(s) to review", self.spell_words.len());
                         }
                     }
                     Err(e) => self.spell_output = e,
@@ -2483,6 +2622,19 @@ impl LatexApp {
                                 self.show_toolbar_math = !self.show_toolbar_math;
                                 ui.close();
                             }
+                            for (label, flag) in [
+                                ("Table Toolbar", &mut self.show_toolbar_table),
+                                ("Review Toolbar", &mut self.show_toolbar_review),
+                                ("Version Control Toolbar", &mut self.show_toolbar_vcs),
+                            ] {
+                                if ui
+                                    .button(format!("{} {label}", if *flag { "✓" } else { " " }))
+                                    .clicked()
+                                {
+                                    *flag = !*flag;
+                                    ui.close();
+                                }
+                            }
                         });
                         Self::menu_item(
                             ui,
@@ -2494,6 +2646,13 @@ impl LatexApp {
                             },
                             "",
                             Action::ToggleSplit,
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Command Buffer…",
+                            "",
+                            Action::OpenDialog(DialogKind::CommandBuffer),
                         );
                         ui.separator();
                         Self::menu_item(ui, actions, "Fullscreen", "F11", Action::Fullscreen);
@@ -2683,6 +2842,10 @@ impl LatexApp {
                                 }
                             }
                             ui.separator();
+                            if ui.button("IPA…").clicked() {
+                                actions.push(Action::OpenDialog(DialogKind::Ipa));
+                                ui.close();
+                            }
                             if ui.button("Symbols…").clicked() {
                                 actions.push(Action::OpenDialog(DialogKind::Symbols));
                                 ui.close();
@@ -3635,6 +3798,62 @@ impl LatexApp {
                         }
                     });
                 }
+                if self.show_toolbar_table {
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Table:").small().color(palette.muted));
+                        if ui.small_button("Insert Table…").clicked() {
+                            actions.push(Action::OpenDialog(DialogKind::Table));
+                        }
+                    });
+                }
+                if self.show_toolbar_review {
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Review:").small().color(palette.muted));
+                        let tracking = self
+                            .doc
+                            .header
+                            .get("tracking_changes")
+                            .is_some_and(|v| !matches!(v.trim(), "0" | "false"));
+                        if ui.selectable_label(tracking, "Track Changes").clicked() {
+                            self.doc
+                                .header
+                                .set("tracking_changes", if tracking { "false" } else { "true" });
+                            self.dirty = true;
+                        }
+                        let output = self
+                            .doc
+                            .header
+                            .get("output_changes")
+                            .is_some_and(|v| !matches!(v.trim(), "0" | "false"));
+                        if ui
+                            .selectable_label(output, "Show Changes in Output")
+                            .clicked()
+                        {
+                            self.doc
+                                .header
+                                .set("output_changes", if output { "false" } else { "true" });
+                            self.dirty = true;
+                        }
+                    });
+                }
+                if self.show_toolbar_vcs {
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new("Version Control:")
+                                .small()
+                                .color(palette.muted),
+                        );
+                        if ui.small_button("Save").clicked() {
+                            actions.push(Action::Save);
+                        }
+                        if ui.small_button("Compare…").clicked() {
+                            actions.push(Action::OpenDialog(DialogKind::Compare));
+                        }
+                    });
+                }
             });
     }
 
@@ -3656,6 +3875,28 @@ impl LatexApp {
                     frame.show(ui, |ui| {
                         ui.label(RichText::new(text).size(12.5));
                     });
+                    let mut switch_idx: Option<usize> = None;
+                    let mut close_idx: Option<usize> = None;
+                    for (i, tab) in self.inactive_docs.iter().enumerate() {
+                        let mark = if tab.dirty { " •" } else { "" };
+                        let label = format!("{}{}", tab.file_name, mark);
+                        if ui
+                            .selectable_label(false, RichText::new(label).size(12.0))
+                            .on_hover_text("Switch to this document")
+                            .clicked()
+                        {
+                            switch_idx = Some(i);
+                        }
+                        if ui.small_button("×").on_hover_text("Close tab").clicked() {
+                            close_idx = Some(i);
+                        }
+                    }
+                    if let Some(i) = close_idx {
+                        self.inactive_docs.remove(i);
+                    }
+                    if let Some(i) = switch_idx {
+                        self.switch_to_tab(i);
+                    }
                     if ui.small_button("+").on_hover_text("New document").clicked() {
                         actions.push(Action::New);
                     }

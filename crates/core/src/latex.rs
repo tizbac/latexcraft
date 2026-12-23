@@ -860,6 +860,19 @@ impl Exporter {
                 let inner = self.nested_inline_text(&n.blocks);
                 format!("\\begin{{wrap{kind}}}{args}%\n{inner}\n\\end{{wrap{kind}}}%\n")
             }
+            "IPA" | "ipa" => {
+                self.uses.insert("tipa");
+                format!("\\textipa{{{}}}", self.nested_inline_text(&n.blocks))
+            }
+            "IPADeco" => {
+                self.uses.insert("tipa");
+                let text = self.nested_inline_text(&n.blocks);
+                if n.variant().contains("toptiebar") {
+                    format!("\\texttoptiebar{{{text}}}")
+                } else {
+                    format!("\\textbottomtiebar{{{text}}}")
+                }
+            }
             "script" | "Script" => {
                 let text = self.nested_inline_text(&n.blocks);
                 if n.variant() == "subscript" {
@@ -1299,6 +1312,9 @@ impl Exporter {
         if self.uses.contains("multirow") {
             out.push_str("\\usepackage{multirow}\n");
             out.push_str("\\usepackage{array}\n");
+        }
+        if self.uses.contains("tipa") {
+            out.push_str("\\usepackage{tipa}\n");
         }
         if self.uses.contains("booktabs") {
             out.push_str("\\usepackage{booktabs}\n");
@@ -1760,6 +1776,54 @@ fn info_tex(n: &crate::model::NestedInset, class: &str) -> String {
             _ => "document".to_string(),
         },
         "lyxinfo" => format!("LaTeXCraft {}", env!("CARGO_PKG_VERSION")),
+        "package" => {
+            let known = [
+                "graphics",
+                "amsmath",
+                "amssymb",
+                "hyperref",
+                "geometry",
+                "listings",
+                "biblatex",
+                "natbib",
+                "fancybox",
+                "framed",
+                "wrapfig",
+                "tipa",
+                "booktabs",
+                "longtable",
+                "xcolor",
+                "color",
+                "microtype",
+            ];
+            if known.contains(&arg.trim()) {
+                "yes"
+            } else {
+                "no"
+            }
+            .to_string()
+        }
+        "textclass" => {
+            let known = ["article", "report", "book", "letter", "beamer", "scrartcl"];
+            if known.contains(&arg.trim()) {
+                arg
+            } else {
+                String::new()
+            }
+        }
+        "shortcut" | "shortcuts" => match arg.trim() {
+            "buffer-write" => "Ctrl+S".to_string(),
+            "buffer-write-as" => "Ctrl+Shift+S".to_string(),
+            "undo" => "Ctrl+Z".to_string(),
+            "redo" => "Ctrl+Y".to_string(),
+            "math-mode" => "Ctrl+M".to_string(),
+            "ert-insert" => "Ctrl+L".to_string(),
+            "dialog-show findreplace" => "Ctrl+F".to_string(),
+            _ => String::new(),
+        },
+        "menu" => format!("Insert > {}", arg),
+        "l7n" => arg,
+        "icon" | "lyrc" | "vcs" => String::new(),
         _ => arg,
     }
 }

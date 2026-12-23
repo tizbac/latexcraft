@@ -91,7 +91,10 @@ impl Platform for NativePlatform {
 
     fn request_include_file(&mut self, _ctx: &eframe::egui::Context) {
         let picked = rfd::FileDialog::new()
-            .add_filter("LaTeX / LaTeXCraft / text", &["tex", "lyx", "txt", "bib", "sty", "cls"])
+            .add_filter(
+                "LaTeX / LaTeXCraft / text",
+                &["tex", "lyx", "txt", "bib", "sty", "cls"],
+            )
             .add_filter("All files", &["*"])
             .pick_file();
         if let Some(path) = picked {
@@ -229,6 +232,67 @@ impl Platform for NativePlatform {
         words.sort();
         words.dedup();
         Ok(words)
+    }
+
+    fn spell_suggestions(&mut self, word: &str) -> Vec<String> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let Ok(mut child) = Command::new("aspell")
+            .args(["-a", "--lang=en"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return Vec::new();
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = writeln!(stdin, "{word}");
+        }
+        let Ok(output) = child.wait_with_output() else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&output.stdout);
+        for line in text.lines() {
+            if let Some((_, rest)) = line.split_once(':') {
+                return rest
+                    .split(',')
+                    .map(|w| w.trim().to_string())
+                    .filter(|w| !w.is_empty())
+                    .collect();
+            }
+        }
+        Vec::new()
+    }
+
+    fn thesaurus_lookup(&mut self, word: &str) -> Option<Vec<String>> {
+        use std::process::Command;
+        for (program, args) in [
+            ("thesaurus", vec!["-synonyms", word]),
+            ("wn", vec![word, "-synsn"]),
+        ] {
+            if let Ok(output) = Command::new(program).args(&args).output()
+                && output.status.success()
+            {
+                let text = String::from_utf8_lossy(&output.stdout);
+                let needle = word.to_lowercase();
+                let words: Vec<String> = text
+                    .split(|c: char| !c.is_alphabetic() && c != '-' && c != ' ')
+                    .map(|w| w.trim().to_lowercase())
+                    .filter(|w| !w.is_empty() && w != &needle)
+                    .collect();
+                if !words.is_empty() {
+                    let mut unique = Vec::new();
+                    for w in words {
+                        if !unique.contains(&w) {
+                            unique.push(w);
+                        }
+                    }
+                    return Some(unique);
+                }
+            }
+        }
+        None
     }
 
     fn check_tex(&mut self, doc: &Document, _source_dir: Option<&Path>) -> Result<String, String> {

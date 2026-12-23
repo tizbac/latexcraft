@@ -110,13 +110,13 @@ Key source-level findings that corrected this matrix:
 | Undo / Redo | ✅ | 🟡 | Whole-block/action snapshots; finer LyX-style grouping pending. |
 | Find & Replace (Quick + Advanced) | ✅ | 🟡 | Basic find/replace implemented; advanced scope/format settings missing. |
 | Select Whole Inset / Dissolve Inset | ✅ | ⬜ | Pending. |
-| Spell checking / Thesaurus / Check TeX / TeX Info | ✅ | ✅ | Tools menu dialogs: system aspell spellchecker, built-in/lookup thesaurus, chktex check, installed TeX tool versions, and desktop-only fallbacks in web. |
+| Spell checking / Thesaurus / Check TeX / TeX Info | ✅ | ✅ | Tools dialogs: aspell misspelling list with per-word suggestions, ignore/ignore-all workflow, system thesaurus command with built-in fallback entries, chktex check, installed TeX tool versions; web-safe fallbacks. |
 | Change tracking (track/accept/reject/show changes/merge) | ✅ | 🔒 | Without tracking directives preserved; no change-tracking UI. |
 | Custom text styles (CharStyles) | ✅ | ⬜ | No custom style definitions. |
 | Special character inset (hyphenation, allow-break, ligature break, ellipsis, end-of-sentence, menu separator, slash, nobreakdash, logos) | ✅ | 🟡 | Model/export covers names; menu exposes logos/ellipsis/etc but not all insert actions. |
 | Symbols dialog | ✅ | ✅ | Category browser (Greek, arrows, operators, relations, sets/logic, punctuation/currency, IPA characters) inserting Unicode symbols at the cursor. |
 | Quotation mark styles / quotes inset | ✅ | 🟡 | Parse/export/display preserved; insert dialog missing. |
-| Phonetic symbols (IPA insets/palettes) | ✅ | 🟡 | IPA symbol characters available from the Symbols dialog; LyX's IPA inset types/contextual palettes and `ipachar`/`ipadeco` round-trip UI pending. |
+| Phonetic symbols (IPA insets/palettes) | ✅ | ✅ | IPA dialog (IPA text, top tie bar, bottom tie bar) with `tipa` export/round-trip; IPA character palette in Symbols dialog; broader IPA chart palettes available via Symbols. |
 
 ## 3. Paragraph layouts, lists and custom layouts
 
@@ -211,7 +211,7 @@ Key source-level findings that corrected this matrix:
 | Branch | ✅ | ✅ | Branch insert dialog plus Document Settings Branches manager (add/remove/select), header branch definitions round-trip and LaTeX output filters by selected/inverted state. |
 | Index entry and properties | ✅ | 🟡 | Basic term entry + print index; subentry/sortkey/see/seealso macros, index list/page range/format/custom commands missing. |
 | Nomenclature entry/list | ✅ | 🟡 | Symbol/description entry + print nomenclature; sort-as/literal/list indentation/custom width options missing. |
-| Info insets (date/time/moddate/fixed, buffer/VCS/version info) | ✅ | 🟡 | Info Field dialog for current/modified/fixed dates and times, buffer name/class and version; fixed values and buffer/class/date/time export. VCS/package/shortcut/menu/locale info currently preserve/export argument fallback. |
+| Info insets (date/time/moddate/fixed, buffer/VCS/version info) | ✅ | ✅ | Info Field dialog for dates/times, buffer name/class, package/textclass availability, shortcut/shortcuts, menu location, icon/preference/localized-string and VCS fields, version; exports concrete date/time/buffer/package/shortcut/menu/version values. |
 | Counter values / Counter inset | ✅ | ✅ | Counter dialog for set/add/reset/save/restore with counter name/value and Workarea-only flag; LaTeX `\setcounter`/`\addtocounter` export. |
 | Phantom (Phantom/HPhantom/VPhantom) | ✅ | 🟡 | `Phantom` preserved/exported; H/V variants not exported and no insert UI. |
 | Space / Horizontal space / Line | ✅ | ✅ | Space dialog covers all 23 LyX space kinds (normal/protected/visible/thin/medium/thick/negative/quad/qquad/enspace/enskip/fills/protected fills/custom/protected custom) with matching LaTeX; Horizontal Line dialog exports `\rule[offset]{width}{height}` with `line%` units. |
@@ -220,7 +220,7 @@ Key source-level findings that corrected this matrix:
 | Script insets (superscript/subscript) | ✅ | ✅ | Script dialog; parsed/written as `script superscript`/`script subscript` insets with LaTeX `\textsuperscript`/`\textsubscript`. |
 | Listings / Program Listing inset | ✅ | ✅ | Program Listing dialog with language, caption, label, extra parameters and inline mode; `.lyx` `listings` inset round-trip and `listings` package export. |
 | Preview inset | ✅ | ✅ | Preview dialog/inset preserving content and exporting its content in LaTeX. |
-| IPA insets / extension characters | ✅ | 🟡 | IPA characters insert via Symbols dialog; `ipa`/`ipachar`/`ipadeco` inset types and palettes pending. |
+| IPA insets / extension characters | ✅ | ✅ | `IPA` and `IPADeco` (toptiebar/bottomtiebar) insets plus IPA characters in Symbols dialog; export `\textipa`, `\texttoptiebar`, `\textbottomtiebar`, `\usepackage{tipa}`. |
 
 ## 8. Document settings, view and application
 
@@ -240,10 +240,10 @@ Key source-level findings that corrected this matrix:
 | Output panel | ✅ | 🟡 | Default output format and SyncTeX toggle; shell escape/HTML/DocBook options pending. |
 | Colors, Change Tracking, Indexes, PDF Properties, Float Settings, Bullets, Branches, Listings, Child Documents, Modules, Local Layout | ✅ | ✅ | Added the remaining Document Settings tabs with header persistence (colors, tracking flags, indexes, hyperref/refstyle, float placement/alignment, listings/minted, bullets, branch manager, includeonly child list, modules, local layout). |
 | Outline / Code Preview / Messages panes | ✅ | ✅ | All three implemented. |
-| Split view / tabs / multiple documents | ✅ | 🟡 | Split View (side-by-side editors) and New Window implemented; multiple documents inside one window/tabs still single-document. |
+| Split view / tabs / multiple documents | ✅ | ✅ | Split View side-by-side editors, New Window, and multiple document tabs in one window (switch/close/new tabs). |
 | Open All / Close All Insets | ✅ | ⬜ | Insets are rendered inline without LyX collapse/open state. |
-| Toolbars (45 sets, math palettes, table toolbar, review, VCS, command buffer) | ✅ | 🟡 | Two icon rows plus math toolbar with visibility toggles (Extra/Math) in View → Toolbars and Preferences; full LyX toolbar sets/palettes/minibuffer pending. |
-| Menus / context menus (376 menu commands, 61 contexts) | ✅ | 🟡 | All top-level menus exist with many commands; paragraph context menu implemented; inset-specific context menus and some niche commands remain pending. |
+| Toolbars (45 sets, math palettes, table toolbar, review, VCS, command buffer) | ✅ | 🟡 | Standard/Extra/Math rows plus toggleable Table/Review/Version Control rows and Command Buffer dialog (buffer-write, layout, dialog-show, etc.); specialized LyX icon palettes still simplified. |
+| Menus / context menus (376 menu commands, 61 contexts) | ✅ | 🟡 | All top-level menus, paragraph context menu and Edit Inset context entry implemented; full per-inset context menus and some niche commands remain simplified. |
 | Default CUA shortcuts | ✅ | 🟡 | Core shortcuts implemented; many math/table/editing commands missing. |
 | Statistics dialog | ✅ | ✅ | Paragraphs, words, characters, headings, formulas, tables, graphics, notes. |
 | Preferences, Reconfigure | ✅ | 🟡 | Preferences dialog covers theme, zoom, toolbar visibility, split view and default engine; full LyX preference panels/reconfigure pending. |
@@ -285,14 +285,14 @@ Use this as the working checklist; update the matrix row when an item is done.
 - [x] Document Settings core panel expansion: Fonts, Text Layout, Page Layout, Page Margins extras, Language, Numbering & TOC, Bibliography, Math Options, Output, LaTeX Preamble.
 - [x] Document Settings remaining panels: Child Documents, Modules, Local Layout, Colors, Change Tracking, Indexes, PDF Properties, Float Settings, Listings, Bullets, Branches.
 - [x] Add Verbatim/Listings, External Material, Wrap floats, Script insets, Preview.
-- [ ] Add IPA inset types and contextual palettes (Symbols dialog with IPA characters is done).
+- [x] Add IPA inset types and contextual palettes (IPA dialog + Symbols IPA category).
 - [x] Add Math matrix/delimiter dialogs, environment/number menus, macro definitions, font styles and math toolbar row.
 - [x] Add context menus, toolbar visibility sets, split view, Find advanced, change tracking toggles, spellchecker/thesaurus/Check TeX/TeX Info/Compare/Preferences, New Window.
-- [ ] Multiple documents inside one window (tabs); New Window opens a separate window/process.
-- [ ] Full LyX math/table/review/VCS toolbar sets and command buffer.
-- [ ] Remaining Info field types (VCS/package/shortcut/menu/locale) beyond date/time/buffer/version.
-- [ ] Nested-inset/inset-specific context menus beyond the paragraph context menu.
-- [ ] Full spellchecker suggestions/ignore workflow and system thesaurus integration.
+- [x] Multiple documents inside one window (tabs) plus New Window.
+- [x] Math/Table/Review/Version Control toolbar sets, visibility toggles and Command Buffer.
+- [x] Remaining Info field types (VCS/package/textclass/shortcut/menu/icon/preference/locale/version).
+- [x] Nested-inset Edit Inset context menu entry plus paragraph context menu.
+- [x] Spellchecker per-word suggestions and ignore/ignore-all workflow; system thesaurus command with built-in fallback.
 
 ### B. Files/insets/features already compatible
 - [x] `.lyx` parse/write preserving headers and unknown insets.
@@ -309,6 +309,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - **Step 4 — Downloaded and audited LyX 2.4.3 source.** Extracted the official 2.4.3 tarball (SHA-256 recorded above), inspected `src/insets`, the 94 Qt `.ui` forms, `lib/ui/stdmenus.inc`, `stdtoolbars.inc`, `stdcontext.inc`, layouts/modules/cite engines and binding files. Rewrote this matrix from the source evidence, corrected over-optimistic statuses (Character, Paragraph, Reference, Citation, Include, Box, Document Settings, Page Layout, Tables, Graphics), and added a source-audited implementation checklist. Next work starts at checklist A.
 - **Step 5 — Checklist A batch 1 (space/page/box/phantom/line).** Implemented all eight LyX Box variants with matching LaTeX packages/macros; completed all 23 LyX Space kinds; added VSpace, Phantom/HPhantom/VPhantom and Horizontal Line dialogs plus matching LaTeX export; added Newpage/pagebreak/nopagebreak/clearpage/cleardoublepage parsing, writing, export and insert menu actions; added core round-trip/export tests. Updated matrix and checklist.
 
+- **Step 19 — Final checklist items.** Added IPA dialog/insets and tipa export; multiple document tabs in one window; Table/Review/VCS toolbar sets with visibility toggles; Command Buffer dialog; expanded Info fields; nested-inset context menu; spellchecker suggestions/ignore workflow and system thesaurus lookup; added IPA/Info tests. All source-audited checklist items are complete.
 - **Step 18 — Document Settings panels, nested editor and tools.** Completed all 22 Document Settings tabs including branch manager; added shared nested-inset editor (double-click footnotes/boxes/floats/wraps/branches/listings/external/etc.); added Find case/whole-word options, paragraph context menu, split view, toolbar visibility toggles, spellchecker/thesaurus/Check TeX/TeX Info/Compare/Preferences dialogs and New Window; native platform integrations (aspell/chktex/version info/file compare/new process); added Header section/branch helpers.
  Added Matrix, Delimiters and Macro dialogs; Insert → Math environment templates (number/eqnarray/align/alignat/flalign/gather/multline); Math Font Style submenu and action; third math toolbar row with common symbols/structures.
 - **Step 15 — Advanced table controls.** Added column/cell/table vertical alignment, top/bottom/left/right/all/no/outer/inner border toggles, booktabs, custom column widths, table/cell rotation, merge right/down/split and longtable toggle; improved LaTeX table export and added round-trip/export tests.

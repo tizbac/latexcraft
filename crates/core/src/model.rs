@@ -629,6 +629,7 @@ impl Header {
             .iter()
             .position(|l| l.trim() == "\\end_header")
             .unwrap_or(out.len());
+        let mut insert_at = pos;
         for (name, selected) in branches {
             let block = [
                 format!("\\branch {name}"),
@@ -637,9 +638,11 @@ impl Header {
                 "\\color #008000 #008000".to_string(),
                 "\\end_branch".to_string(),
             ];
+            let len = block.len();
             for (off, line) in block.into_iter().enumerate() {
-                out.insert(pos + off, line);
+                out.insert(insert_at + off, line);
             }
+            insert_at += len;
         }
         self.lines = out;
     }
@@ -2095,6 +2098,8 @@ impl Inline {
                         .unwrap_or("");
                     format!("[external: {}]", file.trim_matches('"'))
                 }
+                "IPA" | "ipa" => format!("[IPA: {}]", nested_plain(n).trim()),
+                "IPADeco" => format!("[IPA deco {}: {}]", n.variant(), nested_plain(n).trim()),
                 "script" => {
                     let body = nested_plain(n);
                     if n.variant() == "subscript" {

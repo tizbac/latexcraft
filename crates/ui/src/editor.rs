@@ -1821,7 +1821,26 @@ impl LatexApp {
                                     .layouter(&mut layouter)
                                     .show(ui);
                                 let resp = &output.response;
+                                let nested_in_block: Option<(usize, String)> = block
+                                    .runs
+                                    .iter()
+                                    .enumerate()
+                                    .find_map(|(i, r)| match r {
+                                        Inline::Nested(n) => Some((i, n.kind.clone())),
+                                        _ => None,
+                                    });
                                 resp.context_menu(|ui| {
+                                    if let Some((index, kind)) = &nested_in_block {
+                                        if ui.button(format!("Edit Inset: {kind}…")).clicked() {
+                                            actions.push(Action::OpenNestedEditor {
+                                                path: path.clone(),
+                                                cell: None,
+                                                index: *index,
+                                            });
+                                            ui.close();
+                                        }
+                                        ui.separator();
+                                    }
                                     if ui.button("Paragraph Settings…").clicked() {
                                         actions.push(Action::OpenDialog(
                                             crate::DialogKind::Paragraph,

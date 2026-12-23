@@ -1021,3 +1021,51 @@ fn advanced_table_features_roundtrip_and_export() {
     assert!(t.rows[0][0].open_tag.contains("multicolumn=\"1\""));
     assert!(t.rows[1][0].open_tag.contains("multirow=\"3\""));
 }
+
+#[test]
+fn ipa_and_extended_info_exports() {
+    let mut doc = Document::new();
+    doc.blocks[0].runs.clear();
+    for (kind, text) in [("IPA", "h@l'oU"), ("IPADeco toptiebar", "ai")] {
+        let mut b = Block::new("Plain Layout");
+        b.set_plain_text(text);
+        doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+            kind: kind.into(),
+            opts: vec!["status open".into()],
+            blocks: vec![b],
+            raw_body: vec![],
+        }));
+    }
+    for (ty, arg) in [
+        ("package", "graphics"),
+        ("textclass", "article"),
+        ("shortcut", "buffer-write"),
+        ("lyxinfo", ""),
+    ] {
+        doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+            kind: "Info".into(),
+            opts: vec![],
+            blocks: vec![],
+            raw_body: vec![format!("type  \"{ty}\""), format!("arg   \"{arg}\"")],
+        }));
+    }
+    let tex = export_latex(&doc);
+    for expected in [
+        "\\textipa{h@l'oU}",
+        "\\texttoptiebar{ai}",
+        "\\usepackage{tipa}",
+        "yes",
+        "article",
+        "Ctrl+S",
+        "LaTeXCraft 0.1.1",
+    ] {
+        assert!(tex.contains(expected), "missing {expected:?} in:\n{tex}");
+    }
+    let back = parse_lyx(&write_lyx(&doc)).expect("parse");
+    assert!(
+        back.blocks[0]
+            .runs
+            .iter()
+            .any(|r| matches!(r, Inline::Nested(n) if n.kind == "IPA"))
+    );
+}
