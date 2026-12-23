@@ -155,6 +155,7 @@ pub enum DialogKind {
     Preview,
     Listings,
     External,
+    Symbols,
     UnsavedChanges {
         action: UnsavedAction,
     },
@@ -403,6 +404,7 @@ pub struct LatexApp {
     pub external_filename: String,
     pub external_extra: String,
     pub external_rotate: String,
+    pub symbol_category: String,
     pub tex_code: String,
     pub note_text: String,
     pub table_rows: usize,
@@ -623,6 +625,7 @@ impl LatexApp {
             external_filename: String::new(),
             external_extra: String::new(),
             external_rotate: "0".to_string(),
+            symbol_category: "Greek".to_string(),
             tex_code: String::new(),
             note_text: String::new(),
             table_rows: 3,
@@ -2209,6 +2212,11 @@ impl LatexApp {
                                     }));
                                     ui.close();
                                 }
+                            }
+                            ui.separator();
+                            if ui.button("Symbols…").clicked() {
+                                actions.push(Action::OpenDialog(DialogKind::Symbols));
+                                ui.close();
                             }
                         });
                         ui.menu_button("Field", |ui| {

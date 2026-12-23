@@ -114,9 +114,9 @@ Key source-level findings that corrected this matrix:
 | Change tracking (track/accept/reject/show changes/merge) | ✅ | 🔒 | Without tracking directives preserved; no change-tracking UI. |
 | Custom text styles (CharStyles) | ✅ | ⬜ | No custom style definitions. |
 | Special character inset (hyphenation, allow-break, ligature break, ellipsis, end-of-sentence, menu separator, slash, nobreakdash, logos) | ✅ | 🟡 | Model/export covers names; menu exposes logos/ellipsis/etc but not all insert actions. |
-| Symbols dialog | ✅ | ⬜ | Full symbol browser missing. |
+| Symbols dialog | ✅ | ✅ | Category browser (Greek, arrows, operators, relations, sets/logic, punctuation/currency, IPA characters) inserting Unicode symbols at the cursor. |
 | Quotation mark styles / quotes inset | ✅ | 🟡 | Parse/export/display preserved; insert dialog missing. |
-| Phonetic symbols (IPA insets/palettes) | ✅ | ⬜ | Missing. |
+| Phonetic symbols (IPA insets/palettes) | ✅ | 🟡 | IPA symbol characters available from the Symbols dialog; LyX's IPA inset types/contextual palettes and `ipachar`/`ipadeco` round-trip UI pending. |
 
 ## 3. Paragraph layouts, lists and custom layouts
 
@@ -220,7 +220,7 @@ Key source-level findings that corrected this matrix:
 | Script insets (superscript/subscript) | ✅ | ✅ | Script dialog; parsed/written as `script superscript`/`script subscript` insets with LaTeX `\textsuperscript`/`\textsubscript`. |
 | Listings / Program Listing inset | ✅ | ✅ | Program Listing dialog with language, caption, label, extra parameters and inline mode; `.lyx` `listings` inset round-trip and `listings` package export. |
 | Preview inset | ✅ | ✅ | Preview dialog/inset preserving content and exporting its content in LaTeX. |
-| IPA insets / extension characters | ✅ | ⬜ | Missing. |
+| IPA insets / extension characters | ✅ | 🟡 | IPA characters insert via Symbols dialog; `ipa`/`ipachar`/`ipadeco` inset types and palettes pending. |
 
 ## 8. Document settings, view and application
 
@@ -285,7 +285,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - [x] Document Settings core panel expansion: Fonts, Text Layout, Page Layout, Page Margins extras, Language, Numbering & TOC, Bibliography, Math Options, Output, LaTeX Preamble.
 - [ ] Document Settings remaining panels: Child Documents, Modules, Local Layout, Colors, Change Tracking, Indexes, PDF Properties, Float Settings, Listings, Bullets, Branches.
 - [x] Add Verbatim/Listings, External Material, Wrap floats, Script insets, Preview.
-- [ ] Add IPA insets and Symbols dialog.
+- [ ] Add IPA inset types and contextual palettes (Symbols dialog with IPA characters is done).
 - [ ] Add Math matrix/delimiter dialogs, mutate/number menus, macros, font styles, toolbars.
 - [ ] Add context menus, toolbar sets, split view, multiple documents, Find advanced, change tracking, spellchecker/thesaurus/check TeX/compare/preferences.
 
@@ -304,6 +304,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - **Step 4 — Downloaded and audited LyX 2.4.3 source.** Extracted the official 2.4.3 tarball (SHA-256 recorded above), inspected `src/insets`, the 94 Qt `.ui` forms, `lib/ui/stdmenus.inc`, `stdtoolbars.inc`, `stdcontext.inc`, layouts/modules/cite engines and binding files. Rewrote this matrix from the source evidence, corrected over-optimistic statuses (Character, Paragraph, Reference, Citation, Include, Box, Document Settings, Page Layout, Tables, Graphics), and added a source-audited implementation checklist. Next work starts at checklist A.
 - **Step 5 — Checklist A batch 1 (space/page/box/phantom/line).** Implemented all eight LyX Box variants with matching LaTeX packages/macros; completed all 23 LyX Space kinds; added VSpace, Phantom/HPhantom/VPhantom and Horizontal Line dialogs plus matching LaTeX export; added Newpage/pagebreak/nopagebreak/clearpage/cleardoublepage parsing, writing, export and insert menu actions; added core round-trip/export tests. Updated matrix and checklist.
 
+- **Step 12 — Symbols dialog.** Added categorized symbol browser (Greek, arrows, operators, relations, sets/logic, punctuation/currency, IPA characters) with Unicode insertion and IPA character support in the symbol list.
 - **Step 11 — Script, Preview, Listings and External Material insets.** Added dialogs, `.lyx` round-trip, LaTeX exports and asset collection for script superscript/subscript, preview, program listings (listings package) and external material (RasterImage/PDFPages/VectorGraphics/Inkscape/LilyPond); added core tests.
 - **Step 10 — Info, Counter, Branch and Wrap insets.** Added Info Field dialog (dates/times/file/class), Counter Value dialog, Branch insert dialog with header branch selection and filtered LaTeX export, and Wrapped Float dialog/export with wrapfig; added core tests and round-trip checks.
 - **Step 9 — Document Settings panels and export.** Expanded Document Settings to 11 tabs (Document Class, Fonts, Text Layout, Page Layout, Page Margins, Language, Numbering & TOC, Bibliography, Math Options, Output, LaTeX Preamble); added header persistence and LaTeX export for fonts/microtype, paragraph separation/indent/skip, custom paper/geometry extras, two-sided/pagestyle/suppress-date/justification, numbering depths, cite engines/packages, math indent/numbering side and SyncTeX; added tests.

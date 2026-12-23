@@ -97,6 +97,184 @@ fn space_label(value: &str) -> &str {
         .unwrap_or("Custom horizontal space")
 }
 
+const SYMBOL_CATEGORIES: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Greek",
+        &[
+            ("α", "alpha"),
+            ("β", "beta"),
+            ("γ", "gamma"),
+            ("δ", "delta"),
+            ("ε", "epsilon"),
+            ("ζ", "zeta"),
+            ("η", "eta"),
+            ("θ", "theta"),
+            ("ι", "iota"),
+            ("κ", "kappa"),
+            ("λ", "lambda"),
+            ("μ", "mu"),
+            ("ν", "nu"),
+            ("ξ", "xi"),
+            ("π", "pi"),
+            ("ρ", "rho"),
+            ("σ", "sigma"),
+            ("τ", "tau"),
+            ("υ", "upsilon"),
+            ("φ", "phi"),
+            ("χ", "chi"),
+            ("ψ", "psi"),
+            ("ω", "omega"),
+            ("Γ", "Gamma"),
+            ("Δ", "Delta"),
+            ("Θ", "Theta"),
+            ("Λ", "Lambda"),
+            ("Ξ", "Xi"),
+            ("Π", "Pi"),
+            ("Σ", "Sigma"),
+            ("Φ", "Phi"),
+            ("Ψ", "Psi"),
+            ("Ω", "Omega"),
+        ],
+    ),
+    (
+        "Arrows",
+        &[
+            ("←", "leftwards arrow"),
+            ("→", "rightwards arrow"),
+            ("↔", "left right arrow"),
+            ("↑", "upwards arrow"),
+            ("↓", "downwards arrow"),
+            ("⇒", "rightwards double arrow"),
+            ("⇐", "leftwards double arrow"),
+            ("⇔", "left right double arrow"),
+            ("↦", "maps to"),
+            ("↗", "north east arrow"),
+            ("↘", "south east arrow"),
+            ("↩", "leftwards arrow with hook"),
+        ],
+    ),
+    (
+        "Operators",
+        &[
+            ("∑", "sum"),
+            ("∏", "product"),
+            ("∫", "integral"),
+            ("∮", "contour integral"),
+            ("∂", "partial differential"),
+            ("∇", "nabla"),
+            ("∞", "infinity"),
+            ("√", "square root"),
+            ("±", "plus-minus"),
+            ("∓", "minus-plus"),
+            ("×", "multiplication"),
+            ("÷", "division"),
+            ("·", "middle dot"),
+            ("∘", "ring operator"),
+            ("⊕", "circled plus"),
+            ("⊗", "circled times"),
+            ("⋃", "n-ary union"),
+            ("⋂", "n-ary intersection"),
+            ("⋁", "n-ary or"),
+            ("⋀", "n-ary and"),
+        ],
+    ),
+    (
+        "Relations",
+        &[
+            ("≤", "less than or equal"),
+            ("≥", "greater than or equal"),
+            ("≠", "not equal"),
+            ("≈", "approximately equal"),
+            ("≡", "identical to"),
+            ("∼", "similar"),
+            ("≅", "congruent"),
+            ("∝", "proportional to"),
+            ("∈", "element of"),
+            ("∉", "not an element of"),
+            ("⊂", "proper subset"),
+            ("⊆", "subset or equal"),
+            ("⊃", "proper superset"),
+            ("⊇", "superset or equal"),
+            ("⊥", "perpendicular"),
+            ("∥", "parallel"),
+            ("≪", "much less than"),
+            ("≫", "much greater than"),
+        ],
+    ),
+    (
+        "Sets & Logic",
+        &[
+            ("∀", "for all"),
+            ("∃", "there exists"),
+            ("∄", "there does not exist"),
+            ("∅", "empty set"),
+            ("ℕ", "natural numbers"),
+            ("ℤ", "integers"),
+            ("ℚ", "rationals"),
+            ("ℝ", "reals"),
+            ("ℂ", "complex numbers"),
+            ("∧", "logical and"),
+            ("∨", "logical or"),
+            ("¬", "logical not"),
+            ("⊢", "turnstile"),
+            ("⊨", "models"),
+            ("∴", "therefore"),
+            ("∵", "because"),
+        ],
+    ),
+    (
+        "Punctuation & Misc",
+        &[
+            ("…", "ellipsis"),
+            ("⋯", "midline ellipsis"),
+            ("⋮", "vertical ellipsis"),
+            ("⋱", "diagonal ellipsis"),
+            ("′", "prime"),
+            ("″", "double prime"),
+            ("°", "degree"),
+            ("‰", "per mille"),
+            ("©", "copyright"),
+            ("®", "registered"),
+            ("™", "trademark"),
+            ("§", "section"),
+            ("¶", "pilcrow"),
+            ("†", "dagger"),
+            ("‡", "double dagger"),
+            ("•", "bullet"),
+            ("€", "euro"),
+            ("£", "pound"),
+            ("¥", "yen"),
+            ("¢", "cent"),
+        ],
+    ),
+    (
+        "IPA",
+        &[
+            ("ə", "schwa"),
+            ("ɛ", "open e"),
+            ("ɔ", "open o"),
+            ("ɪ", "near-close near-front unrounded"),
+            ("ʊ", "near-close near-back rounded"),
+            ("ʃ", "esh"),
+            ("ʒ", "ezh"),
+            ("θ", "theta"),
+            ("ð", "eth"),
+            ("ŋ", "eng"),
+            ("ɹ", "turned r"),
+            ("ɾ", "flap"),
+            ("ʔ", "glottal stop"),
+            ("ˈ", "primary stress"),
+            ("ˌ", "secondary stress"),
+            ("ː", "length mark"),
+            ("ã", "nasal a"),
+            ("ẽ", "nasal e"),
+            ("ĩ", "nasal i"),
+            ("õ", "nasal o"),
+            ("ũ", "nasal u"),
+        ],
+    ),
+];
+
 /// Reset the graphics dialog to LyX's defaults for a new inset.
 pub(crate) fn open_graphics_new(app: &mut LatexApp) {
     app.graphics_target = None;
@@ -374,6 +552,9 @@ impl LatexApp {
                 self.external_filename.clear();
                 self.external_extra.clear();
                 self.external_rotate = "0".to_string();
+            }
+            DialogKind::Symbols => {
+                self.symbol_category = "Greek".to_string();
             }
             DialogKind::DocumentSettings => {
                 self.settings_class = self.doc.header.textclass();
@@ -1902,6 +2083,7 @@ impl LatexApp {
             DialogKind::Preview => "Insert Preview",
             DialogKind::Listings => "Insert Program Listing",
             DialogKind::External => "Insert External Material",
+            DialogKind::Symbols => "Symbols",
             DialogKind::Space => "Insert Space",
             DialogKind::Box => "Insert Box",
             DialogKind::Float => "Insert Float",
@@ -4309,6 +4491,50 @@ impl LatexApp {
                                 actions.push(Action::ConfirmDialog);
                             }
                             if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Symbols => {
+                        egui::ScrollArea::horizontal().show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for (idx, (cat, _)) in SYMBOL_CATEGORIES.iter().enumerate() {
+                                    if ui
+                                        .selectable_label(self.symbol_category == *cat, *cat)
+                                        .clicked()
+                                    {
+                                        self.symbol_category = (*cat).to_string();
+                                    }
+                                    let _ = idx;
+                                }
+                            });
+                        });
+                        ui.separator();
+                        let entries = SYMBOL_CATEGORIES
+                            .iter()
+                            .find(|(cat, _)| *cat == self.symbol_category)
+                            .map(|(_, list)| *list)
+                            .unwrap_or(&[]);
+                        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                            egui::Grid::new("symbols_grid").num_columns(6).show(ui, |ui| {
+                                for (i, (ch, name)) in entries.iter().enumerate() {
+                                    let button = ui
+                                        .add(egui::Button::new(RichText::new(*ch).size(18.0)))
+                                        .on_hover_text(*name);
+                                    if button.clicked() {
+                                        actions.push(Action::InsertInline(Inline::Text {
+                                            text: (*ch).to_string(),
+                                            fmt: CharFmt::default(),
+                                        }));
+                                    }
+                                    if i % 6 == 5 {
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            if ui.button("Close").clicked() {
                                 actions.push(Action::CloseDialog);
                             }
                         });
