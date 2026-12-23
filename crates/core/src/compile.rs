@@ -321,7 +321,19 @@ fn collect_assets(doc: &Document, out: &mut Vec<String>) {
                     out.push(f);
                 }
             }
-            Inline::Nested(n) => walk_blocks(&n.blocks, out),
+            Inline::Nested(n) => {
+                if matches!(n.name(), "External" | "external") {
+                    for line in n.opts.iter().chain(n.raw_body.iter()) {
+                        if let Some(v) = line.trim().strip_prefix("filename ") {
+                            let f = v.trim().trim_matches('"').to_string();
+                            if !f.is_empty() && !out.contains(&f) {
+                                out.push(f);
+                            }
+                        }
+                    }
+                }
+                walk_blocks(&n.blocks, out);
+            }
             Inline::Tabular { table } => {
                 for row in &table.rows {
                     for cell in row {

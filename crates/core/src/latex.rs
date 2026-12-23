@@ -746,6 +746,97 @@ impl Exporter {
                 let inner = self.nested_inline_text(&n.blocks);
                 format!("\\begin{{wrap{kind}}}{args}%\n{inner}\n\\end{{wrap{kind}}}%\n")
             }
+            "script" | "Script" => {
+                let text = self.nested_inline_text(&n.blocks);
+                if n.variant() == "subscript" {
+                    format!("\\textsubscript{{{text}}}")
+                } else {
+                    format!("\\textsuperscript{{{text}}}")
+                }
+            }
+            "Preview" => self.nested_inline_text(&n.blocks),
+            "listings" | "Listings" => {
+                self.uses.insert("listings");
+                let mut params = String::new();
+                let mut inline = false;
+                for opt in &n.opts {
+                    let t = opt.trim();
+                    if let Some(v) = t.strip_prefix("lstparams ") {
+                        params = v.trim().trim_matches('"').to_string();
+                    } else if let Some(v) = t.strip_prefix("inline ") {
+                        inline = v.trim() == "true";
+                    }
+                }
+                let code = n
+                    .blocks
+                    .iter()
+                    .map(|b| self.inlines(&b.runs))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if inline {
+                    if params.is_empty() {
+                        format!("\\lstinline!{code}!")
+                    } else {
+                        format!("\\lstinline[{params}]!{code}!")
+                    }
+                } else if params.is_empty() {
+                    format!("\\begin{{lstlisting}}\n{code}\n\\end{{lstlisting}}")
+                } else {
+                    format!("\\begin{{lstlisting}}[{params}]\n{code}\n\\end{{lstlisting}}")
+                }
+            }
+            "External" | "external" => {
+                let mut template = String::new();
+                let mut filename = String::new();
+                let mut extra = String::new();
+                let mut rotate = String::new();
+                for line in n.opts.iter().chain(n.raw_body.iter()) {
+                    let t = line.trim();
+                    if let Some(v) = t.strip_prefix("template ") {
+                        template = v.trim().to_string();
+                    } else if let Some(v) = t.strip_prefix("filename ") {
+                        filename = v.trim().trim_matches('"').to_string();
+                    } else if let Some(v) = t.strip_prefix("extra ") {
+                        let rest = v.trim();
+                        if let Some(rest) = rest.strip_prefix("LaTeX ") {
+                            extra = rest.trim().trim_matches('"').to_string();
+                        } else {
+                            extra = rest.trim_matches('"').to_string();
+                        }
+                    } else if let Some(v) = t.strip_prefix("rotateAngle ") {
+                        rotate = v.trim().to_string();
+                    }
+                }
+                if template == "PDFPages" {
+                    self.uses.insert("pdfpages");
+                    let mut opts = Vec::new();
+                    if !extra.trim().is_empty() {
+                        opts.push(extra.trim().to_string());
+                    }
+                    if !rotate.is_empty() && rotate != "0" {
+                        opts.push(format!("angle={rotate}"));
+                    }
+                    if opts.is_empty() {
+                        format!("\\includepdf{{{filename}}}")
+                    } else {
+                        format!("\\includepdf[{}]{{{filename}}}", opts.join(","))
+                    }
+                } else {
+                    self.uses.insert("graphics");
+                    let mut opts = Vec::new();
+                    if !extra.trim().is_empty() {
+                        opts.push(extra.trim().to_string());
+                    }
+                    if !rotate.is_empty() && rotate != "0" {
+                        opts.push(format!("angle={rotate}"));
+                    }
+                    if opts.is_empty() {
+                        format!("\\includegraphics{{{filename}}}")
+                    } else {
+                        format!("\\includegraphics[{}]{{{filename}}}", opts.join(","))
+                    }
+                }
+            }
             "Phantom" => {
                 let text = self.nested_inline_text(&n.blocks);
                 match n.variant() {
@@ -929,6 +1020,9 @@ impl Exporter {
         out.push_str("\\usepackage{amsmath,amssymb}\n");
         if self.uses.contains("graphics") || self.body.contains("\\includegraphics") {
             out.push_str("\\usepackage{graphicx}\n");
+        }
+        if self.uses.contains("pdfpages") || self.body.contains("\\includepdf") {
+            out.push_str("\\usepackage{pdfpages}\n");
         }
         if self.body.contains("\\textcolor") || self.body.contains("\\color") {
             out.push_str("\\usepackage{xcolor}\n");

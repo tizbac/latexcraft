@@ -203,7 +203,7 @@ Key source-level findings that corrected this matrix:
 | Note variants (Note, Comment, Greyed Out) | ✅ | ✅ | All three types insert from the menu; Note round-trips/exports nothing, Comment exports `comment` environment, Greyed Out exports gray textcolor; unknown variants preserved. |
 | TeX code (ERT) | ✅ | ✅ | Insert dialog, preserved and exported raw (`Ctrl+L`). |
 | Include / Input | ✅ | 🟡 | Include, Input, Verbatim, Verbatim* and Program Listing (`lstinputlisting`) with listing parameters (`lstparams`), export/asset collection and plain-text file preview. Bypass validation, mark spaces, edit-externally and file browser pending. |
-| External Material | ✅ | ⬜ | Templates for external converters missing. |
+| External Material | ✅ | 🟡 | External Material dialog with RasterImage, PDFPages, VectorGraphics, Inkscape and LilyPond templates, filename, LaTeX options and rotation; exports graphics/pdfpages wrappers and collects assets. External converter execution and full xtemplate options pending. |
 | Float (figure/table) + caption | ✅ | 🟡 | Float dialog with figure/table, content and Caption inset; default placement export fixed; missing placement/alignment/span/sideways settings and in-place nested editing. |
 | Wrapped floats (figure/table) | ✅ | ✅ | Wrapped Float dialog with figure/table, placement left/right/inside/outside, width, overhang, line span, content and caption; exports wrapfigure/wraptable with `wrapfig` package. |
 | Box | ✅ | 🟡 | All eight LyX box variants (Frameless, Boxed, Framed, ovalbox, Ovalbox, Shadowbox, Shaded, Doublebox) are selectable and export matching LaTeX macros/packages. Width/height/inner-box/page-break/alignment/decoration/color controls and in-place content editing still pending. |
@@ -217,9 +217,9 @@ Key source-level findings that corrected this matrix:
 | Space / Horizontal space / Line | ✅ | ✅ | Space dialog covers all 23 LyX space kinds (normal/protected/visible/thin/medium/thick/negative/quad/qquad/enspace/enskip/fills/protected fills/custom/protected custom) with matching LaTeX; Horizontal Line dialog exports `\rule[offset]{width}{height}` with `line%` units. |
 | Vertical space | ✅ | ✅ | VSpace dialog with default/small/medium/big/half-line/line/vfill/custom, Protect option, matching LyX LaTeX output (`\smallskip{}` vs `\vspace*{\smallskipamount}` etc.). |
 | Newline / Newpage / Page break / Clear page / No page break | ✅ | ✅ | Newline and linebreak (`\linebreak{}`) plus all five Newpage kinds (`newpage`, `pagebreak`, `nopagebreak`, `clearpage`, `cleardoublepage`) insert from the menu, round-trip as `Newpage` insets and export matching LaTeX. |
-| Script insets (superscript/subscript) | ✅ | ⬜ | Missing. |
-| Listings / Program Listing inset | ✅ | ⬜ | Missing. |
-| Preview inset | ✅ | ⬜ | Missing. |
+| Script insets (superscript/subscript) | ✅ | ✅ | Script dialog; parsed/written as `script superscript`/`script subscript` insets with LaTeX `\textsuperscript`/`\textsubscript`. |
+| Listings / Program Listing inset | ✅ | ✅ | Program Listing dialog with language, caption, label, extra parameters and inline mode; `.lyx` `listings` inset round-trip and `listings` package export. |
+| Preview inset | ✅ | ✅ | Preview dialog/inset preserving content and exporting its content in LaTeX. |
 | IPA insets / extension characters | ✅ | ⬜ | Missing. |
 
 ## 8. Document settings, view and application
@@ -284,7 +284,8 @@ Use this as the working checklist; update the matrix row when an item is done.
 - [x] Character/Paragraph: language + no-spellcheck, immediate apply, Paragraph Settings dialog.
 - [x] Document Settings core panel expansion: Fonts, Text Layout, Page Layout, Page Margins extras, Language, Numbering & TOC, Bibliography, Math Options, Output, LaTeX Preamble.
 - [ ] Document Settings remaining panels: Child Documents, Modules, Local Layout, Colors, Change Tracking, Indexes, PDF Properties, Float Settings, Listings, Bullets, Branches.
-- [ ] Add Verbatim/Listings, External Material, Wrap floats, Script insets, IPA, Preview, Symbols dialog.
+- [x] Add Verbatim/Listings, External Material, Wrap floats, Script insets, Preview.
+- [ ] Add IPA insets and Symbols dialog.
 - [ ] Add Math matrix/delimiter dialogs, mutate/number menus, macros, font styles, toolbars.
 - [ ] Add context menus, toolbar sets, split view, multiple documents, Find advanced, change tracking, spellchecker/thesaurus/check TeX/compare/preferences.
 
@@ -303,6 +304,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - **Step 4 — Downloaded and audited LyX 2.4.3 source.** Extracted the official 2.4.3 tarball (SHA-256 recorded above), inspected `src/insets`, the 94 Qt `.ui` forms, `lib/ui/stdmenus.inc`, `stdtoolbars.inc`, `stdcontext.inc`, layouts/modules/cite engines and binding files. Rewrote this matrix from the source evidence, corrected over-optimistic statuses (Character, Paragraph, Reference, Citation, Include, Box, Document Settings, Page Layout, Tables, Graphics), and added a source-audited implementation checklist. Next work starts at checklist A.
 - **Step 5 — Checklist A batch 1 (space/page/box/phantom/line).** Implemented all eight LyX Box variants with matching LaTeX packages/macros; completed all 23 LyX Space kinds; added VSpace, Phantom/HPhantom/VPhantom and Horizontal Line dialogs plus matching LaTeX export; added Newpage/pagebreak/nopagebreak/clearpage/cleardoublepage parsing, writing, export and insert menu actions; added core round-trip/export tests. Updated matrix and checklist.
 
+- **Step 11 — Script, Preview, Listings and External Material insets.** Added dialogs, `.lyx` round-trip, LaTeX exports and asset collection for script superscript/subscript, preview, program listings (listings package) and external material (RasterImage/PDFPages/VectorGraphics/Inkscape/LilyPond); added core tests.
 - **Step 10 — Info, Counter, Branch and Wrap insets.** Added Info Field dialog (dates/times/file/class), Counter Value dialog, Branch insert dialog with header branch selection and filtered LaTeX export, and Wrapped Float dialog/export with wrapfig; added core tests and round-trip checks.
 - **Step 9 — Document Settings panels and export.** Expanded Document Settings to 11 tabs (Document Class, Fonts, Text Layout, Page Layout, Page Margins, Language, Numbering & TOC, Bibliography, Math Options, Output, LaTeX Preamble); added header persistence and LaTeX export for fonts/microtype, paragraph separation/indent/skip, custom paper/geometry extras, two-sided/pagestyle/suppress-date/justification, numbering depths, cite engines/packages, math indent/numbering side and SyncTeX; added tests.
 - **Step 8 — Character and Paragraph dialogs.** Added language/no-spellcheck/immediate-apply to Text Properties; added Paragraph Settings dialog for alignment/line spacing/label width/no-indent with `.lyx` round-trip and LaTeX export; added tests.

@@ -830,3 +830,77 @@ fn info_counter_branch_and_wrap_exports() {
     assert_eq!(back.header.branch_selected("Answer"), Some(true));
     assert_eq!(back.header.branch_selected("OutDated"), Some(false));
 }
+
+#[test]
+fn script_preview_listings_and_external_exports() {
+    let mut doc = Document::new();
+    doc.blocks[0].runs.clear();
+    for (kind, text) in [("script superscript", "2"), ("script subscript", "i")] {
+        let mut b = Block::new("Plain Layout");
+        b.set_plain_text(text);
+        doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+            kind: kind.into(),
+            opts: vec![],
+            blocks: vec![b],
+            raw_body: vec![],
+        }));
+    }
+    let mut pb = Block::new("Plain Layout");
+    pb.set_plain_text("preview body");
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "Preview".into(),
+        opts: vec![],
+        blocks: vec![pb],
+        raw_body: vec![],
+    }));
+    let mut lb = Block::new("Plain Layout");
+    lb.set_plain_text("print('hi')");
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "listings".into(),
+        opts: vec![
+            "lstparams \"language=Python, caption={Example}\"".into(),
+            "inline false".into(),
+        ],
+        blocks: vec![lb],
+        raw_body: vec![],
+    }));
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "External".into(),
+        opts: vec![],
+        blocks: vec![],
+        raw_body: vec![
+            "template PDFPages".into(),
+            "filename \"paper.pdf\"".into(),
+            "extra LaTeX \"pages=-, noautoscale\"".into(),
+        ],
+    }));
+    let tex = export_latex(&doc);
+    for expected in [
+        "\\textsuperscript{2}",
+        "\\textsubscript{i}",
+        "preview body",
+        "\\begin{lstlisting}[language=Python, caption={Example}]",
+        "print('hi')",
+        "\\includepdf[pages=-, noautoscale]{paper.pdf}",
+        "\\usepackage{listings}",
+        "\\usepackage{pdfpages}",
+    ] {
+        assert!(tex.contains(expected), "missing {expected:?} in:\n{tex}");
+    }
+    let assets = referenced_files(&doc);
+    assert!(assets.contains(&"paper.pdf".to_string()));
+    // .lyx roundtrip of script/listings/external kinds.
+    let back = parse_lyx(&write_lyx(&doc)).expect("parse");
+    assert!(
+        back.blocks[0]
+            .runs
+            .iter()
+            .any(|r| matches!(r, Inline::Nested(n) if n.kind == "script superscript"))
+    );
+    assert!(
+        back.blocks[0]
+            .runs
+            .iter()
+            .any(|r| matches!(r, Inline::Nested(n) if n.kind == "listings"))
+    );
+}

@@ -151,6 +151,10 @@ pub enum DialogKind {
     Counter,
     Branch,
     Wrap,
+    Script,
+    Preview,
+    Listings,
+    External,
     UnsavedChanges {
         action: UnsavedAction,
     },
@@ -386,6 +390,19 @@ pub struct LatexApp {
     pub wrap_lines: i32,
     pub wrap_content: String,
     pub wrap_caption: String,
+    pub script_kind: String,
+    pub script_content: String,
+    pub preview_content: String,
+    pub listing_code: String,
+    pub listing_language: String,
+    pub listing_caption: String,
+    pub listing_label: String,
+    pub listing_params: String,
+    pub listing_inline: bool,
+    pub external_template: String,
+    pub external_filename: String,
+    pub external_extra: String,
+    pub external_rotate: String,
     pub tex_code: String,
     pub note_text: String,
     pub table_rows: usize,
@@ -593,6 +610,19 @@ impl LatexApp {
             wrap_lines: 0,
             wrap_content: String::new(),
             wrap_caption: String::new(),
+            script_kind: "superscript".to_string(),
+            script_content: String::new(),
+            preview_content: String::new(),
+            listing_code: String::new(),
+            listing_language: "Python".to_string(),
+            listing_caption: String::new(),
+            listing_label: String::new(),
+            listing_params: String::new(),
+            listing_inline: false,
+            external_template: "RasterImage".to_string(),
+            external_filename: String::new(),
+            external_extra: String::new(),
+            external_rotate: "0".to_string(),
             tex_code: String::new(),
             note_text: String::new(),
             table_rows: 3,
@@ -2143,6 +2173,21 @@ impl LatexApp {
                                 "Ctrl+Shift+O",
                                 Action::ToggleFmt(FmtToggle::Strikeout),
                             );
+                            ui.separator();
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Superscript…",
+                                "",
+                                Action::OpenDialog(DialogKind::Script),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Subscript…",
+                                "",
+                                Action::OpenDialog(DialogKind::Script),
+                            );
                         });
                         ui.menu_button("Special Character", |ui| {
                             for (label, name) in [
@@ -2204,6 +2249,13 @@ impl LatexApp {
                                 "Include File…",
                                 "",
                                 Action::OpenDialog(DialogKind::Include),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "External Material…",
+                                "",
+                                Action::OpenDialog(DialogKind::External),
                             );
                             Self::menu_item(
                                 ui,
@@ -2350,6 +2402,20 @@ impl LatexApp {
                             Action::OpenDialog(DialogKind::Note {
                                 kind: "Note Greyedout".into(),
                             }),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Program Listing…",
+                            "",
+                            Action::OpenDialog(DialogKind::Listings),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Preview…",
+                            "",
+                            Action::OpenDialog(DialogKind::Preview),
                         );
                         Self::menu_item(
                             ui,

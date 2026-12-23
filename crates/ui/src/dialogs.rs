@@ -356,6 +356,25 @@ impl LatexApp {
                 self.wrap_content.clear();
                 self.wrap_caption.clear();
             }
+            DialogKind::Script => {
+                self.script_kind = "superscript".to_string();
+                self.script_content.clear();
+            }
+            DialogKind::Preview => self.preview_content.clear(),
+            DialogKind::Listings => {
+                self.listing_code.clear();
+                self.listing_language = "Python".to_string();
+                self.listing_caption.clear();
+                self.listing_label.clear();
+                self.listing_params.clear();
+                self.listing_inline = false;
+            }
+            DialogKind::External => {
+                self.external_template = "RasterImage".to_string();
+                self.external_filename.clear();
+                self.external_extra.clear();
+                self.external_rotate = "0".to_string();
+            }
             DialogKind::DocumentSettings => {
                 self.settings_class = self.doc.header.textclass();
                 self.settings_language = self.doc.header.language();
@@ -1291,6 +1310,124 @@ impl LatexApp {
                 }));
                 self.status = format!("Wrapped {env} inserted");
             }
+            DialogKind::Script => {
+                let content = self.script_content.clone();
+                let mut b = Block::new("Plain Layout");
+                if !content.is_empty() {
+                    b.set_plain_text(&content);
+                }
+                let kind = if self.script_kind == "subscript" {
+                    "script subscript"
+                } else {
+                    "script superscript"
+                };
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: kind.into(),
+                    opts: Vec::new(),
+                    blocks: vec![b],
+                    raw_body: Vec::new(),
+                }));
+                self.status = format!("{kind} inserted");
+            }
+            DialogKind::Preview => {
+                let content = self.preview_content.clone();
+                let mut b = Block::new("Plain Layout");
+                if !content.is_empty() {
+                    b.set_plain_text(&content);
+                }
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: "Preview".into(),
+                    opts: Vec::new(),
+                    blocks: vec![b],
+                    raw_body: Vec::new(),
+                }));
+                self.status = "Preview inset inserted".to_string();
+            }
+            DialogKind::Listings => {
+                if self.listing_code.is_empty() {
+                    return;
+                }
+                let mut params: Vec<String> = Vec::new();
+                if !self.listing_language.trim().is_empty() {
+                    params.push(format!("language={}", self.listing_language.trim()));
+                }
+                if !self.listing_caption.trim().is_empty() {
+                    params.push(format!("caption={{{}}}", self.listing_caption.trim()));
+                }
+                if !self.listing_label.trim().is_empty() {
+                    params.push(format!("label={{{}}}", self.listing_label.trim()));
+                }
+                if !self.listing_params.trim().is_empty() {
+                    params.push(self.listing_params.trim().trim_matches(',').to_string());
+                }
+                let blocks: Vec<Block> = self
+                    .listing_code
+                    .lines()
+                    .map(|line| {
+                        let mut b = Block::new("Plain Layout");
+                        b.set_plain_text(line);
+                        b
+                    })
+                    .collect();
+                let blocks = if blocks.is_empty() {
+                    vec![Block::new("Plain Layout")]
+                } else {
+                    blocks
+                };
+                let mut opts = Vec::new();
+                if !params.is_empty() {
+                    opts.push(format!(
+                        "lstparams \"{}\"",
+                        params.join(",").replace('"', "\\\"")
+                    ));
+                }
+                opts.push(format!(
+                    "inline {}",
+                    if self.listing_inline { "true" } else { "false" }
+                ));
+                opts.push("status open".to_string());
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: "listings".into(),
+                    opts,
+                    blocks,
+                    raw_body: Vec::new(),
+                }));
+                self.status = "Program listing inserted".to_string();
+            }
+            DialogKind::External => {
+                let file = self.external_filename.trim().to_string();
+                if file.is_empty() {
+                    return;
+                }
+                let template = match self.external_template.as_str() {
+                    "PDFPages" | "VectorGraphics" | "RasterImage" | "Inkscape" | "LilyPond" => {
+                        self.external_template.clone()
+                    }
+                    _ => "RasterImage".to_string(),
+                };
+                let mut raw = vec![
+                    format!("template {template}"),
+                    format!("filename {}", quote_if_needed(&file)),
+                ];
+                if !self.external_extra.trim().is_empty() {
+                    raw.push(format!(
+                        "extra LaTeX \"{}\"",
+                        self.external_extra.trim().replace('"', "\\\"")
+                    ));
+                }
+                if let Ok(a) = self.external_rotate.trim().parse::<f32>()
+                    && a.abs() > 0.001
+                {
+                    raw.push(format!("rotateAngle {}", trim_number(a)));
+                }
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: "External".into(),
+                    opts: Vec::new(),
+                    blocks: Vec::new(),
+                    raw_body: raw,
+                }));
+                self.status = format!("External material {file} inserted");
+            }
             DialogKind::DocumentSettings => {
                 let class = self.settings_class.trim().to_string();
                 let lang = self.settings_language.trim().to_string();
@@ -1761,6 +1898,10 @@ impl LatexApp {
             DialogKind::Counter => "Set Counter Value",
             DialogKind::Branch => "Insert Branch",
             DialogKind::Wrap => "Insert Wrapped Float",
+            DialogKind::Script => "Insert Script",
+            DialogKind::Preview => "Insert Preview",
+            DialogKind::Listings => "Insert Program Listing",
+            DialogKind::External => "Insert External Material",
             DialogKind::Space => "Insert Space",
             DialogKind::Box => "Insert Box",
             DialogKind::Float => "Insert Float",
@@ -4021,6 +4162,148 @@ impl LatexApp {
                             egui::TextEdit::singleline(&mut self.wrap_caption)
                                 .desired_width(f32::INFINITY),
                         );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Script => {
+                        ui.horizontal(|ui| {
+                            for (value, label) in [
+                                ("superscript", "Superscript"),
+                                ("subscript", "Subscript"),
+                            ] {
+                                if ui
+                                    .selectable_label(self.script_kind == value, label)
+                                    .clicked()
+                                {
+                                    self.script_kind = value.to_string();
+                                }
+                            }
+                        });
+                        ui.label("Script content:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.script_content)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Preview => {
+                        ui.label("Preview content:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.preview_content)
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Listings => {
+                        egui::Grid::new("listings_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("Language:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.listing_language)
+                                        .desired_width(140.0),
+                                );
+                                ui.end_row();
+                                ui.label("Caption:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.listing_caption)
+                                        .desired_width(240.0),
+                                );
+                                ui.end_row();
+                                ui.label("Label:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.listing_label)
+                                        .desired_width(140.0),
+                                );
+                                ui.end_row();
+                                ui.label("More parameters:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.listing_params)
+                                        .desired_width(240.0)
+                                        .hint_text("numbers=left, frame=single,…"),
+                                );
+                                ui.end_row();
+                            });
+                        ui.checkbox(&mut self.listing_inline, "Inline listing");
+                        ui.label("Code:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.listing_code)
+                                .font(egui::FontId::monospace(12.0))
+                                .desired_rows(7)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::External => {
+                        ui.horizontal(|ui| {
+                            ui.label("Template:");
+                            egui::ComboBox::from_id_salt("external_template_combo")
+                                .selected_text(self.external_template.clone())
+                                .show_ui(ui, |ui| {
+                                    for v in [
+                                        "RasterImage",
+                                        "PDFPages",
+                                        "VectorGraphics",
+                                        "Inkscape",
+                                        "LilyPond",
+                                    ] {
+                                        if ui
+                                            .selectable_label(self.external_template == v, v)
+                                            .clicked()
+                                        {
+                                            self.external_template = v.to_string();
+                                        }
+                                    }
+                                });
+                        });
+                        ui.label("Filename:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.external_filename)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("relative to the document"),
+                        );
+                        ui.label("Extra LaTeX options:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.external_extra)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(r"e.g. pages=-, width=0.5\linewidth"),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label("Rotation angle:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.external_rotate)
+                                    .desired_width(70.0),
+                            );
+                        });
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);

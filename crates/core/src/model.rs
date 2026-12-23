@@ -1578,6 +1578,30 @@ impl Inline {
                 }
                 "Branch" => format!("[branch {}: {}]", n.variant(), nested_plain(n).trim()),
                 "Wrap" => format!("[wrap {}: {}]", n.variant(), nested_plain(n).trim()),
+                "Preview" => format!("[preview: {}]", nested_plain(n).trim()),
+                "listings" | "Listings" => {
+                    format!(
+                        "[listing: {}]",
+                        nested_plain(n).lines().next().unwrap_or("").trim()
+                    )
+                }
+                "External" | "external" => {
+                    let file = n
+                        .opts
+                        .iter()
+                        .chain(n.raw_body.iter())
+                        .find_map(|l| l.trim().strip_prefix("filename ").map(str::trim))
+                        .unwrap_or("");
+                    format!("[external: {}]", file.trim_matches('"'))
+                }
+                "script" => {
+                    let body = nested_plain(n);
+                    if n.variant() == "subscript" {
+                        format!("_{{{}}}", body.trim())
+                    } else {
+                        format!("^{{{}}}", body.trim())
+                    }
+                }
                 "Caption" => format!("[caption: {}]", nested_plain(n).trim()),
                 "Float" => format!("[float {}: {}]", n.variant(), nested_plain(n).trim()),
                 "Box" => format!("[box {}: {}]", n.variant(), nested_plain(n).trim()),
