@@ -130,7 +130,33 @@ struct Exporter {
     margin_right: Option<String>,
     margin_top: Option<String>,
     margin_bottom: Option<String>,
+    headheight: Option<String>,
+    headsep: Option<String>,
+    footskip: Option<String>,
+    columnsep: Option<String>,
     spacing: String,
+    font_default_family: String,
+    use_microtype: bool,
+    paragraph_sep: String,
+    paragraph_indent: String,
+    defskip: String,
+    paper_width: Option<String>,
+    paper_height: Option<String>,
+    sides: String,
+    pagestyle: String,
+    suppress_date: bool,
+    justified: bool,
+    secnumdepth: String,
+    tocdepth: String,
+    cite_engine: String,
+    cite_engine_type: String,
+    biblio_style: String,
+    biblio_opts: String,
+    use_bibtopic: bool,
+    math_indent: bool,
+    math_indent_value: String,
+    math_numbering_side: String,
+    output_sync: bool,
     non_tex_fonts: bool,
     preamble_text: Option<String>,
 }
@@ -175,10 +201,102 @@ impl Exporter {
                 .header
                 .get("bottommargin")
                 .filter(|v| !v.trim().is_empty()),
+            headheight: doc
+                .header
+                .get("headheight")
+                .filter(|v| !v.trim().is_empty()),
+            headsep: doc.header.get("headsep").filter(|v| !v.trim().is_empty()),
+            footskip: doc.header.get("footskip").filter(|v| !v.trim().is_empty()),
+            columnsep: doc.header.get("columnsep").filter(|v| !v.trim().is_empty()),
             spacing: doc
                 .header
                 .get("spacing")
                 .unwrap_or_else(|| "single".to_string()),
+            font_default_family: doc
+                .header
+                .get("font_default_family")
+                .unwrap_or_else(|| "default".to_string()),
+            use_microtype: doc
+                .header
+                .get("use_microtype")
+                .is_some_and(|v| v.trim() == "true"),
+            paragraph_sep: doc
+                .header
+                .get("paragraph_separation")
+                .unwrap_or_else(|| "indent".to_string()),
+            paragraph_indent: doc
+                .header
+                .get("paragraph_indentation")
+                .unwrap_or_else(|| "default".to_string()),
+            defskip: doc
+                .header
+                .get("defskip")
+                .unwrap_or_else(|| "medskip".to_string()),
+            paper_width: doc
+                .header
+                .get("paperwidth")
+                .filter(|v| !v.trim().is_empty()),
+            paper_height: doc
+                .header
+                .get("paperheight")
+                .filter(|v| !v.trim().is_empty()),
+            sides: doc
+                .header
+                .get("papersides")
+                .unwrap_or_else(|| "1".to_string()),
+            pagestyle: doc
+                .header
+                .get("paperpagestyle")
+                .unwrap_or_else(|| "default".to_string()),
+            suppress_date: doc
+                .header
+                .get("suppress_date")
+                .is_some_and(|v| v.trim() == "true"),
+            justified: !doc
+                .header
+                .get("justification")
+                .is_some_and(|v| v.trim() == "false"),
+            secnumdepth: doc
+                .header
+                .get("secnumdepth")
+                .unwrap_or_else(|| "3".to_string()),
+            tocdepth: doc
+                .header
+                .get("tocdepth")
+                .unwrap_or_else(|| "3".to_string()),
+            cite_engine: doc
+                .header
+                .get("cite_engine")
+                .unwrap_or_else(|| "basic".to_string()),
+            cite_engine_type: doc
+                .header
+                .get("cite_engine_type")
+                .unwrap_or_else(|| "default".to_string()),
+            biblio_style: doc
+                .header
+                .get("biblio_style")
+                .unwrap_or_else(|| "plain".to_string()),
+            biblio_opts: doc.header.get("biblio_options").unwrap_or_default(),
+            use_bibtopic: doc
+                .header
+                .get("use_bibtopic")
+                .is_some_and(|v| v.trim() == "true"),
+            math_indent: doc
+                .header
+                .get("is_math_indent")
+                .is_some_and(|v| !matches!(v.trim(), "0" | "false")),
+            math_indent_value: doc
+                .header
+                .get("math_indentation")
+                .unwrap_or_else(|| "default".to_string()),
+            math_numbering_side: doc
+                .header
+                .get("math_numbering_side")
+                .unwrap_or_else(|| "default".to_string()),
+            output_sync: doc
+                .header
+                .get("output_sync")
+                .is_some_and(|v| !matches!(v.trim(), "0" | "false")),
             non_tex_fonts: doc.header.use_non_tex_fonts(),
             preamble_text: doc.header.preamble(),
         }
@@ -190,7 +308,9 @@ impl Exporter {
             match b.layout.as_str() {
                 "Title" if self.title.is_none() => self.title = Some(self.inlines(&b.runs)),
                 "Author" if self.author.is_none() => self.author = Some(self.inlines(&b.runs)),
-                "Date" if self.date.is_none() => self.date = Some(self.inlines(&b.runs)),
+                "Date" if self.date.is_none() && !self.suppress_date => {
+                    self.date = Some(self.inlines(&b.runs))
+                }
                 _ => {}
             }
         }
@@ -619,11 +739,29 @@ impl Exporter {
             "% Created by LaTeXCraft (https://github.com/tizbac/latexcraft), LyX-compatible.\n",
         );
         out.push_str(&self.document_class_real());
-        let has_geometry = self.use_geometry
+        if self.output_sync {
+            out.push_str("\\synctex=1\n");
+        }
+        if self.use_microtype {
+            out.push_str("\\usepackage{microtype}\n");
+        }
+        match self.font_default_family.trim() {
+            "sans" => out.push_str("\\renewcommand{\\familydefault}{\\sfdefault}\n"),
+            "typewriter" => out.push_str("\\renewcommand{\\familydefault}{\\ttdefault}\n"),
+            "roman" => out.push_str("\\renewcommand{\\familydefault}{\\rmdefault}\n"),
+            _ => {}
+        }
+        let has_geometry = (self.use_geometry
             && (self.margin_left.is_some()
                 || self.margin_right.is_some()
                 || self.margin_top.is_some()
-                || self.margin_bottom.is_some());
+                || self.margin_bottom.is_some()
+                || self.headheight.is_some()
+                || self.headsep.is_some()
+                || self.footskip.is_some()
+                || self.columnsep.is_some()))
+            || self.paper_width.is_some()
+            || self.paper_height.is_some();
         if has_geometry {
             let mut geom_opts = Vec::new();
             if self.orientation == "landscape" {
@@ -634,7 +772,20 @@ impl Exporter {
                 "letter" => geom_opts.push("letterpaper".to_string()),
                 "a5" => geom_opts.push("a5paper".to_string()),
                 "b5" => geom_opts.push("b5paper".to_string()),
+                "a3" => geom_opts.push("a3paper".to_string()),
+                "a0" => geom_opts.push("a0paper".to_string()),
+                "a1" => geom_opts.push("a1paper".to_string()),
+                "a2" => geom_opts.push("a2paper".to_string()),
+                "a6" => geom_opts.push("a6paper".to_string()),
+                "legal" => geom_opts.push("legalpaper".to_string()),
+                "executive" => geom_opts.push("executivepaper".to_string()),
                 _ => {}
+            }
+            if let Some(w) = &self.paper_width {
+                geom_opts.push(format!("paperwidth={}", w.trim()));
+            }
+            if let Some(h) = &self.paper_height {
+                geom_opts.push(format!("paperheight={}", h.trim()));
             }
             if geom_opts.is_empty() {
                 out.push_str("\\usepackage{geometry}\n");
@@ -657,7 +808,21 @@ impl Exporter {
             if let Some(v) = &self.margin_right {
                 parts.push(format!("rmargin={}", v.trim()));
             }
-            out.push_str(&format!("\\geometry{{{}}}\n", parts.join(",")));
+            if let Some(v) = &self.headheight {
+                parts.push(format!("headheight={}", v.trim()));
+            }
+            if let Some(v) = &self.headsep {
+                parts.push(format!("headsep={}", v.trim()));
+            }
+            if let Some(v) = &self.footskip {
+                parts.push(format!("footskip={}", v.trim()));
+            }
+            if let Some(v) = &self.columnsep {
+                parts.push(format!("columnsep={}", v.trim()));
+            }
+            if !parts.is_empty() {
+                out.push_str(&format!("\\geometry{{{}}}\n", parts.join(",")));
+            }
         }
         match self.spacing.trim() {
             "onehalf" | "onehalfspacing" => {
@@ -729,6 +894,76 @@ impl Exporter {
         out.push_str("\\providecommand{\\LyX}{LyX}\n");
         out.push_str("\\providecommand{\\lyxarrow}{\\ensuremath{\\triangleright}}\n");
         out.push_str("\\providecommand{\\tabularnewline}{\\\\}\n");
+        match self.cite_engine.trim() {
+            "natbib" => {
+                let mut opts = Vec::new();
+                if !self.biblio_opts.trim().is_empty() {
+                    opts.push(self.biblio_opts.trim().to_string());
+                }
+                match self.cite_engine_type.trim() {
+                    "numerical" | "authornumber" => opts.push("numbers".to_string()),
+                    "authoryear" => opts.push("authoryear".to_string()),
+                    _ => {}
+                }
+                if opts.is_empty() {
+                    out.push_str("\\usepackage{natbib}\n");
+                } else {
+                    out.push_str(&format!("\\usepackage[{}]{{natbib}}\n", opts.join(",")));
+                }
+            }
+            "biblatex" | "biblatex-natbib" => {
+                let mut opts = Vec::new();
+                let style = self.biblio_style.trim();
+                if !style.is_empty() && style != "plain" && style != "default" {
+                    opts.push(format!("style={style}"));
+                }
+                if !self.biblio_opts.trim().is_empty() {
+                    opts.push(self.biblio_opts.trim().to_string());
+                }
+                if opts.is_empty() {
+                    out.push_str("\\usepackage{biblatex}\n");
+                } else {
+                    out.push_str(&format!("\\usepackage[{}]{{biblatex}}\n", opts.join(",")));
+                }
+            }
+            "jurabib" => out.push_str("\\usepackage{jurabib}\n"),
+            _ => {}
+        }
+        if self.use_bibtopic {
+            out.push_str("\\usepackage{bibtopic}\n");
+        }
+        let psep = if self.paragraph_sep.trim() == "skip" {
+            "skip"
+        } else {
+            "indent"
+        };
+        if psep == "skip" {
+            out.push_str("\\setlength{\\parindent}{0pt}\n");
+            let skip = match self.defskip.trim() {
+                "smallskip" => "0.5\\baselineskip",
+                "bigskip" => "1.5\\baselineskip",
+                "halfline" => "0.5\\baselineskip",
+                "fullline" => "\\baselineskip",
+                "medskip" | "" => "\\medskipamount",
+                other => other,
+            };
+            out.push_str(&format!("\\setlength{{\\parskip}}{{{skip}}}\n"));
+        } else if !matches!(self.paragraph_indent.trim(), "" | "default") {
+            out.push_str(&format!(
+                "\\setlength{{\\parindent}}{{{}}}\n",
+                self.paragraph_indent.trim()
+            ));
+        }
+        if self.math_indent {
+            let indent = match self.math_indent_value.trim() {
+                "" | "default" => "2em",
+                other => other,
+            };
+            out.push_str(&format!("\\setlength{{\\mathindent}}{{{indent}}}\n"));
+        }
+        if !matches!(self.pagestyle.trim(), "" | "default") {
+            out.push_str(&format!("\\pagestyle{{{}}}\n", self.pagestyle.trim()));
+        }
         if let Some(pre) = &self.preamble_text {
             if !pre.trim().is_empty() {
                 out.push_str(pre);
@@ -749,6 +984,21 @@ impl Exporter {
             out.push_str("\\date{}\n");
         }
         out.push_str("\n\\begin{document}\n\n");
+        if !self.secnumdepth.trim().is_empty() && self.secnumdepth.trim() != "3" {
+            out.push_str(&format!(
+                "\\setcounter{{secnumdepth}}{{{}}}\n",
+                self.secnumdepth.trim()
+            ));
+        }
+        if !self.tocdepth.trim().is_empty() && self.tocdepth.trim() != "3" {
+            out.push_str(&format!(
+                "\\setcounter{{tocdepth}}{{{}}}\n",
+                self.tocdepth.trim()
+            ));
+        }
+        if !self.justified {
+            out.push_str("\\raggedright\n");
+        }
         if self.title.is_some() && !self.first_title_emitted {
             out.push_str("\\maketitle\n\n");
         }
@@ -764,11 +1014,17 @@ impl Exporter {
                 opts.push(format!("{}pt", self.font_size));
             }
         }
-        let has_geometry = self.use_geometry
+        let has_geometry = (self.use_geometry
             && (self.margin_left.is_some()
                 || self.margin_right.is_some()
                 || self.margin_top.is_some()
-                || self.margin_bottom.is_some());
+                || self.margin_bottom.is_some()
+                || self.headheight.is_some()
+                || self.headsep.is_some()
+                || self.footskip.is_some()
+                || self.columnsep.is_some()))
+            || self.paper_width.is_some()
+            || self.paper_height.is_some();
         if !has_geometry {
             match self.paper_size.as_str() {
                 "a4" => opts.push("a4paper".to_string()),
@@ -780,6 +1036,12 @@ impl Exporter {
             if self.orientation == "landscape" {
                 opts.push("landscape".to_string());
             }
+        }
+        if self.sides.trim() == "2" && !opts.iter().any(|o| o == "twoside") {
+            opts.push("twoside".to_string());
+        }
+        if self.math_numbering_side.trim() == "left" && !opts.iter().any(|o| o == "leqno") {
+            opts.push("leqno".to_string());
         }
         if opts.is_empty() {
             format!("\\documentclass{{{}}}\n", self.class)

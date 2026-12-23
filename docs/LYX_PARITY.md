@@ -227,13 +227,18 @@ Key source-level findings that corrected this matrix:
 | Feature | LyX | LaTeXCraft state | Notes / next step |
 |---|---|---|---|
 | Document class selection | ✅ | ✅ | Class list in Document Settings. |
-| 22 LyX Document Settings panels | ✅ | 🟡 | Implemented 4 combined tabs: Class, Fonts & Language, Page Layout (margins/orientation/spacing), LaTeX & Output (engine/preamble). Missing: Child Documents, Modules, Local Layout, Text Layout, Colors, Change Tracking, Numbering & TOC, Bibliography, Indexes, PDF Properties, Math Options, Float Settings, Listings, Bullets, Branches, Output details. |
+| 22 LyX Document Settings panels | ✅ | 🟡 | Implemented 11 tabs: Document Class, Fonts, Text Layout, Page Layout, Page Margins, Language, Numbering & TOC, Bibliography, Math Options, Output, LaTeX Preamble. Missing: Child Documents, Modules, Local Layout, Colors, Change Tracking, Indexes, PDF Properties, Float Settings, Listings, Bullets, Branches. |
 | Class defaults / save as document defaults | ✅ | ⬜ | Pending. |
-| Fonts (families, encoding, true small caps, old-style figures, scale, options, microtype, non-TeX fonts) | ✅ | 🟡 | Base size and header preservation; non-TeX font switching via header/engine; rich Fonts panel missing. |
-| Page Layout (paper sizes A0–C6/JIS, custom width/height, two-sided, pagestyle) | ✅ | 🟡 | Common sizes + orientation + spacing; custom sizes, two-sided, pagestyle missing. |
-| Page Margins (default class margins vs top/bottom/inner/outer/headsep/headheight/footskip/columnsep) | ✅ | 🟡 | Custom left/right/top/bottom margins export via `geometry`; inner/outer/head/foot/column settings missing. |
-| Language (language, encoding/inputenc, babel/polyglossia package, quote style) | ✅ | 🟡 | Language combo + babel export; encoding/quote-style/package UI missing. |
-| Colors, Numbering & TOC, Bibliography, Indexes, PDF Properties, Math Options, Float Settings, Bullets, Branches, Listings, Output, Local Layout | ✅ | ⬜ | Panels missing; header fields preserved. |
+| Fonts (families, encoding, true small caps, old-style figures, scale, options, microtype, non-TeX fonts) | ✅ | 🟡 | Fonts panel with default family, Roman/Sans/Typewriter/Math fields, non-TeX fonts, true small caps, old-style figures, microtype and dash-ligature flags; family/microtype export. Encoding/CJK/scale/font-options pickers still pending. |
+| Page Layout (paper sizes A0–C6/JIS, custom width/height, two-sided, pagestyle) | ✅ | 🟡 | Expanded paper list, custom width/height, orientation, two-sided, page style, suppress date and justified-text settings; geometry/class export. Some exact paper/geometry details still pending. |
+| Page Margins (default class margins vs top/bottom/inner/outer/headsep/headheight/footskip/columnsep) | ✅ | 🟡 | Custom left/right/top/bottom plus headheight/headsep/footskip/columnsep exported via `geometry`; inner/outer margins and class-default toggle pending. |
+| Language (language, encoding/inputenc, babel/polyglossia package, quote style) | ✅ | 🟡 | Language and quotation-style settings with header preservation; encoding/inputenc and package choice UI pending. |
+| Text Layout panel (paragraph separation/indent/defskip/table style/line spacing) | ✅ | ✅ | Panel implemented; paragraph separation/indent/defskip/table style and spacing stored in header and exported (`parindent`, `parskip`, setspace). |
+| Numbering & TOC panel | ✅ | ✅ | `secnumdepth`/`tocdepth` editing, header round-trip and `\setcounter` export. |
+| Bibliography panel (cite engine/style/options/bibtopic) | ✅ | 🟡 | Cite engine/type, bibliography style/options and bibtopic controls; natbib/biblatex/jurabib package export. Bib(la)TeX manager and style-file discovery pending. |
+| Math Options panel | ✅ | 🟡 | Formula indentation and numbering-side settings with header/export support; package load modes (auto/always/never) pending. |
+| Output panel | ✅ | 🟡 | Default output format and SyncTeX toggle; shell escape/HTML/DocBook options pending. |
+| Colors, Change Tracking, Indexes, PDF Properties, Float Settings, Bullets, Branches, Listings, Child Documents, Modules, Local Layout | ✅ | ⬜ | Remaining Document Settings panels missing; header fields preserved. |
 | Outline / Code Preview / Messages panes | ✅ | ✅ | All three implemented. |
 | Split view / tabs / multiple documents | ✅ | 🟡 | Single document tab; split view and multiple open documents missing. |
 | Open All / Close All Insets | ✅ | ⬜ | Insets are rendered inline without LyX collapse/open state. |
@@ -277,7 +282,8 @@ Use this as the working checklist; update the matrix row when an item is done.
 - [ ] Add Note variants (Comment, Greyed Out), Branch manager/inset, Info/date-time fields, Counter values.
 - [x] Graphics: invert colors in dark mode, graphics group picker/new group field, rotate-after-scaling toggle.
 - [x] Character/Paragraph: language + no-spellcheck, immediate apply, Paragraph Settings dialog.
-- [ ] Document Settings: remaining 18 LyX panels (at least Fonts, Text Layout, Margins, Language, Numbering, Bibliography, Math Options, Output, LaTeX Preamble details).
+- [x] Document Settings core panel expansion: Fonts, Text Layout, Page Layout, Page Margins extras, Language, Numbering & TOC, Bibliography, Math Options, Output, LaTeX Preamble.
+- [ ] Document Settings remaining panels: Child Documents, Modules, Local Layout, Colors, Change Tracking, Indexes, PDF Properties, Float Settings, Listings, Bullets, Branches.
 - [ ] Add Verbatim/Listings, External Material, Wrap floats, Script insets, IPA, Preview, Symbols dialog.
 - [ ] Add Math matrix/delimiter dialogs, mutate/number menus, macros, font styles, toolbars.
 - [ ] Add context menus, toolbar sets, split view, multiple documents, Find advanced, change tracking, spellchecker/thesaurus/check TeX/compare/preferences.
@@ -297,6 +303,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - **Step 4 — Downloaded and audited LyX 2.4.3 source.** Extracted the official 2.4.3 tarball (SHA-256 recorded above), inspected `src/insets`, the 94 Qt `.ui` forms, `lib/ui/stdmenus.inc`, `stdtoolbars.inc`, `stdcontext.inc`, layouts/modules/cite engines and binding files. Rewrote this matrix from the source evidence, corrected over-optimistic statuses (Character, Paragraph, Reference, Citation, Include, Box, Document Settings, Page Layout, Tables, Graphics), and added a source-audited implementation checklist. Next work starts at checklist A.
 - **Step 5 — Checklist A batch 1 (space/page/box/phantom/line).** Implemented all eight LyX Box variants with matching LaTeX packages/macros; completed all 23 LyX Space kinds; added VSpace, Phantom/HPhantom/VPhantom and Horizontal Line dialogs plus matching LaTeX export; added Newpage/pagebreak/nopagebreak/clearpage/cleardoublepage parsing, writing, export and insert menu actions; added core round-trip/export tests. Updated matrix and checklist.
 
+- **Step 9 — Document Settings panels and export.** Expanded Document Settings to 11 tabs (Document Class, Fonts, Text Layout, Page Layout, Page Margins, Language, Numbering & TOC, Bibliography, Math Options, Output, LaTeX Preamble); added header persistence and LaTeX export for fonts/microtype, paragraph separation/indent/skip, custom paper/geometry extras, two-sided/pagestyle/suppress-date/justification, numbering depths, cite engines/packages, math indent/numbering side and SyncTeX; added tests.
 - **Step 8 — Character and Paragraph dialogs.** Added language/no-spellcheck/immediate-apply to Text Properties; added Paragraph Settings dialog for alignment/line spacing/label width/no-indent with `.lyx` round-trip and LaTeX export; added tests.
 - **Step 7 — Table row/column operations and alignment.** Added copy row/column, move row up/down, move column left/right, per-column alignment controls (left/center/right/justified/decimal) and decimal `r@{.}l` LaTeX export; added tests.
 - **Step 6 — Checklist A batch 2 (references, citations, include, notes, graphics).** Added full reference formats/toggles/filter/Go to Label; citation before/literal/force-uppercase/all-authors, selected list reorder/remove/filter and starred/cased export; Include Verbatim/Verbatim*/Program Listing/listing params/preview; Comment and Greyed Out note variants with LaTeX export; graphics dark-mode inversion, group picker and rotate-after-scaling; core tests cover the new exports/round-trips. Updated matrix and checklist.

@@ -695,3 +695,58 @@ fn paragraph_settings_and_language_exports() {
     );
     assert_eq!(back.blocks[0].labelwidth.as_deref(), Some("2cm"));
 }
+
+#[test]
+fn extended_document_settings_export() {
+    let mut doc = Document::new();
+    doc.header.set("font_default_family", "sans");
+    doc.header.set("use_microtype", "true");
+    doc.header.set("paragraph_separation", "skip");
+    doc.header.set("defskip", "medskip");
+    doc.header.set("use_geometry", "true");
+    doc.header.set("paperwidth", "21cm");
+    doc.header.set("paperheight", "29.7cm");
+    doc.header.set("papersides", "2");
+    doc.header.set("paperpagestyle", "fancy");
+    doc.header.set("suppress_date", "true");
+    doc.header.set("justification", "false");
+    doc.header.set("secnumdepth", "2");
+    doc.header.set("tocdepth", "1");
+    doc.header.set("cite_engine", "natbib");
+    doc.header.set("cite_engine_type", "numerical");
+    doc.header.set("biblio_options", "round");
+    doc.header.set("use_bibtopic", "true");
+    doc.header.set("is_math_indent", "1");
+    doc.header.set("math_indentation", "2em");
+    doc.header.set("math_numbering_side", "left");
+    doc.header.set("output_sync", "1");
+    doc.blocks.clear();
+    let mut date = Block::new("Date");
+    date.set_plain_text("2026-01-01");
+    doc.blocks.push(date);
+    let mut p = Block::new("Standard");
+    p.set_plain_text("Hello");
+    doc.blocks.push(p);
+    let tex = export_latex(&doc);
+    for expected in [
+        "twoside",
+        "leqno",
+        "\\synctex=1",
+        "\\usepackage{microtype}",
+        "\\renewcommand{\\familydefault}{\\sfdefault}",
+        "paperwidth=21cm",
+        "paperheight=29.7cm",
+        "\\usepackage[round,numbers]{natbib}",
+        "\\usepackage{bibtopic}",
+        "\\setlength{\\parindent}{0pt}",
+        "\\setlength{\\parskip}{\\medskipamount}",
+        "\\setlength{\\mathindent}{2em}",
+        "\\pagestyle{fancy}",
+        "\\setcounter{secnumdepth}{2}",
+        "\\setcounter{tocdepth}{1}",
+        "\\raggedright",
+    ] {
+        assert!(tex.contains(expected), "missing {expected:?} in:\n{tex}");
+    }
+    assert!(!tex.contains("2026-01-01"));
+}

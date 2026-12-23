@@ -372,6 +372,158 @@ impl LatexApp {
                     .get("bottommargin")
                     .filter(|v| !v.trim().is_empty())
                     .unwrap_or_else(|| "2.5cm".to_string());
+                self.settings_font_default = self
+                    .doc
+                    .header
+                    .get("font_default_family")
+                    .unwrap_or_else(|| "default".to_string());
+                let font_value = |key: &str, fallback: &str| -> String {
+                    self.doc
+                        .header
+                        .get(key)
+                        .map(|v| v.trim().trim_matches('"').to_string())
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or_else(|| fallback.to_string())
+                };
+                self.settings_roman = font_value("font_roman", "default");
+                self.settings_sans = font_value("font_sans", "default");
+                self.settings_typewriter = font_value("font_typewriter", "default");
+                self.settings_math = font_value("font_math", "auto");
+                self.settings_non_tex_fonts = self
+                    .doc
+                    .header
+                    .get("use_non_tex_fonts")
+                    .is_some_and(|v| v.trim() == "true");
+                self.settings_font_sc = self
+                    .doc
+                    .header
+                    .get("font_sc")
+                    .is_some_and(|v| v.trim() == "true");
+                self.settings_font_osf = self
+                    .doc
+                    .header
+                    .get("font_roman_osf")
+                    .is_some_and(|v| v.trim() == "true");
+                self.settings_microtype = self
+                    .doc
+                    .header
+                    .get("use_microtype")
+                    .is_some_and(|v| v.trim() == "true");
+                self.settings_dash_ligatures = !self
+                    .doc
+                    .header
+                    .get("use_dash_ligatures")
+                    .is_some_and(|v| v.trim() == "false");
+                self.settings_paragraph_sep = self
+                    .doc
+                    .header
+                    .get("paragraph_separation")
+                    .unwrap_or_else(|| "indent".to_string());
+                self.settings_paragraph_indent = self
+                    .doc
+                    .header
+                    .get("paragraph_indentation")
+                    .unwrap_or_else(|| "default".to_string());
+                self.settings_defskip = self
+                    .doc
+                    .header
+                    .get("defskip")
+                    .unwrap_or_else(|| "medskip".to_string());
+                self.settings_tablestyle = self
+                    .doc
+                    .header
+                    .get("tablestyle")
+                    .unwrap_or_else(|| "default".to_string());
+                self.settings_paper_width = self.doc.header.get("paperwidth").unwrap_or_default();
+                self.settings_paper_height = self.doc.header.get("paperheight").unwrap_or_default();
+                self.settings_sides = self
+                    .doc
+                    .header
+                    .get("papersides")
+                    .unwrap_or_else(|| "1".to_string());
+                self.settings_pagestyle = self
+                    .doc
+                    .header
+                    .get("paperpagestyle")
+                    .unwrap_or_else(|| "default".to_string());
+                self.settings_suppress_date = self
+                    .doc
+                    .header
+                    .get("suppress_date")
+                    .is_some_and(|v| v.trim() == "true");
+                self.settings_justification = !self
+                    .doc
+                    .header
+                    .get("justification")
+                    .is_some_and(|v| v.trim() == "false");
+                self.settings_headheight = self.doc.header.get("headheight").unwrap_or_default();
+                self.settings_headsep = self.doc.header.get("headsep").unwrap_or_default();
+                self.settings_footskip = self.doc.header.get("footskip").unwrap_or_default();
+                self.settings_columnsep = self.doc.header.get("columnsep").unwrap_or_default();
+                self.settings_quotes_style = self
+                    .doc
+                    .header
+                    .get("quotes_style")
+                    .unwrap_or_else(|| "english".to_string());
+                self.settings_secnumdepth = self
+                    .doc
+                    .header
+                    .get("secnumdepth")
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(3);
+                self.settings_tocdepth = self
+                    .doc
+                    .header
+                    .get("tocdepth")
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(3);
+                self.settings_cite_engine = self
+                    .doc
+                    .header
+                    .get("cite_engine")
+                    .unwrap_or_else(|| "basic".to_string());
+                self.settings_cite_engine_type = self
+                    .doc
+                    .header
+                    .get("cite_engine_type")
+                    .unwrap_or_else(|| "default".to_string());
+                self.settings_biblio_style = self
+                    .doc
+                    .header
+                    .get("biblio_style")
+                    .unwrap_or_else(|| "plain".to_string());
+                self.settings_biblio_opts =
+                    self.doc.header.get("biblio_options").unwrap_or_default();
+                self.settings_use_bibtopic = self
+                    .doc
+                    .header
+                    .get("use_bibtopic")
+                    .is_some_and(|v| v.trim() == "true");
+                self.settings_math_indent = self
+                    .doc
+                    .header
+                    .get("is_math_indent")
+                    .is_some_and(|v| v.trim() != "0" && v.trim() != "false");
+                self.settings_math_indent_value = self
+                    .doc
+                    .header
+                    .get("math_indentation")
+                    .unwrap_or_else(|| "default".to_string());
+                self.settings_math_numbering_side = self
+                    .doc
+                    .header
+                    .get("math_numbering_side")
+                    .unwrap_or_else(|| "default".to_string());
+                self.settings_default_output_format = self
+                    .doc
+                    .header
+                    .get("default_output_format")
+                    .unwrap_or_else(|| "default".to_string());
+                self.settings_output_sync = self
+                    .doc
+                    .header
+                    .get("output_sync")
+                    .is_some_and(|v| v.trim() != "0" && v.trim() != "false");
             }
             _ => {}
         }
@@ -1052,6 +1204,200 @@ impl LatexApp {
                         self.doc.header.remove(key);
                     }
                 }
+                let set_bool = |header: &mut latexcraft_core::Header, key: &str, value: bool| {
+                    header.set(key, if value { "true" } else { "false" });
+                };
+                self.doc.header.set(
+                    "font_default_family",
+                    if self.settings_font_default.trim().is_empty() {
+                        "default"
+                    } else {
+                        self.settings_font_default.trim()
+                    },
+                );
+                for (key, value) in [
+                    ("font_roman", self.settings_roman.trim()),
+                    ("font_sans", self.settings_sans.trim()),
+                    ("font_typewriter", self.settings_typewriter.trim()),
+                    ("font_math", self.settings_math.trim()),
+                ] {
+                    let v = if value.is_empty() { "default" } else { value };
+                    self.doc.header.set(key, &format!("\"{v}\" \"{v}\""));
+                }
+                set_bool(
+                    &mut self.doc.header,
+                    "use_non_tex_fonts",
+                    self.settings_non_tex_fonts,
+                );
+                set_bool(&mut self.doc.header, "font_sc", self.settings_font_sc);
+                set_bool(
+                    &mut self.doc.header,
+                    "font_roman_osf",
+                    self.settings_font_osf,
+                );
+                set_bool(
+                    &mut self.doc.header,
+                    "font_sans_osf",
+                    self.settings_font_osf,
+                );
+                set_bool(
+                    &mut self.doc.header,
+                    "font_typewriter_osf",
+                    self.settings_font_osf,
+                );
+                set_bool(
+                    &mut self.doc.header,
+                    "use_microtype",
+                    self.settings_microtype,
+                );
+                set_bool(
+                    &mut self.doc.header,
+                    "use_dash_ligatures",
+                    self.settings_dash_ligatures,
+                );
+                let psep = if self.settings_paragraph_sep == "skip" {
+                    "skip"
+                } else {
+                    "indent"
+                };
+                self.doc.header.set("paragraph_separation", psep);
+                let indent = self.settings_paragraph_indent.trim();
+                if psep == "indent" && !indent.is_empty() && indent != "default" {
+                    self.doc.header.set("paragraph_indentation", indent);
+                } else {
+                    self.doc.header.remove("paragraph_indentation");
+                }
+                let defskip = self.settings_defskip.trim();
+                if defskip.is_empty() || defskip == "defskip" {
+                    self.doc.header.remove("defskip");
+                } else {
+                    self.doc.header.set("defskip", defskip);
+                }
+                self.doc.header.set(
+                    "tablestyle",
+                    if self.settings_tablestyle.trim().is_empty() {
+                        "default"
+                    } else {
+                        self.settings_tablestyle.trim()
+                    },
+                );
+                for (key, value) in [
+                    ("paperwidth", self.settings_paper_width.trim()),
+                    ("paperheight", self.settings_paper_height.trim()),
+                    ("headheight", self.settings_headheight.trim()),
+                    ("headsep", self.settings_headsep.trim()),
+                    ("footskip", self.settings_footskip.trim()),
+                    ("columnsep", self.settings_columnsep.trim()),
+                ] {
+                    if value.is_empty() {
+                        self.doc.header.remove(key);
+                    } else {
+                        self.doc.header.set(key, value);
+                    }
+                }
+                self.doc.header.set(
+                    "papersides",
+                    if self.settings_sides == "2" { "2" } else { "1" },
+                );
+                self.doc.header.set(
+                    "paperpagestyle",
+                    if self.settings_pagestyle.trim().is_empty() {
+                        "default"
+                    } else {
+                        self.settings_pagestyle.trim()
+                    },
+                );
+                set_bool(
+                    &mut self.doc.header,
+                    "suppress_date",
+                    self.settings_suppress_date,
+                );
+                set_bool(
+                    &mut self.doc.header,
+                    "justification",
+                    self.settings_justification,
+                );
+                self.doc.header.set(
+                    "quotes_style",
+                    if self.settings_quotes_style.trim().is_empty() {
+                        "english"
+                    } else {
+                        self.settings_quotes_style.trim()
+                    },
+                );
+                self.doc
+                    .header
+                    .set("secnumdepth", &self.settings_secnumdepth.to_string());
+                self.doc
+                    .header
+                    .set("tocdepth", &self.settings_tocdepth.to_string());
+                self.doc.header.set(
+                    "cite_engine",
+                    if self.settings_cite_engine.trim().is_empty() {
+                        "basic"
+                    } else {
+                        self.settings_cite_engine.trim()
+                    },
+                );
+                self.doc.header.set(
+                    "cite_engine_type",
+                    if self.settings_cite_engine_type.trim().is_empty() {
+                        "default"
+                    } else {
+                        self.settings_cite_engine_type.trim()
+                    },
+                );
+                self.doc.header.set(
+                    "biblio_style",
+                    if self.settings_biblio_style.trim().is_empty() {
+                        "plain"
+                    } else {
+                        self.settings_biblio_style.trim()
+                    },
+                );
+                let bopts = self.settings_biblio_opts.trim();
+                if bopts.is_empty() {
+                    self.doc.header.remove("biblio_options");
+                } else {
+                    self.doc.header.set("biblio_options", bopts);
+                }
+                set_bool(
+                    &mut self.doc.header,
+                    "use_bibtopic",
+                    self.settings_use_bibtopic,
+                );
+                set_bool(
+                    &mut self.doc.header,
+                    "is_math_indent",
+                    self.settings_math_indent,
+                );
+                let mindent = self.settings_math_indent_value.trim();
+                if mindent.is_empty() || mindent == "default" {
+                    self.doc.header.remove("math_indentation");
+                } else {
+                    self.doc.header.set("math_indentation", mindent);
+                }
+                self.doc.header.set(
+                    "math_numbering_side",
+                    if self.settings_math_numbering_side.trim().is_empty() {
+                        "default"
+                    } else {
+                        self.settings_math_numbering_side.trim()
+                    },
+                );
+                self.doc.header.set(
+                    "default_output_format",
+                    if self.settings_default_output_format.trim().is_empty() {
+                        "default"
+                    } else {
+                        self.settings_default_output_format.trim()
+                    },
+                );
+                set_bool(
+                    &mut self.doc.header,
+                    "output_sync",
+                    self.settings_output_sync,
+                );
                 self.engine = engine;
                 self.dirty = true;
                 self.status = "Document settings updated".to_string();
@@ -1357,16 +1703,22 @@ impl LatexApp {
                         }
                     }
                     DialogKind::DocumentSettings => {
-                        ui.horizontal(|ui| {
-                            for (idx, label) in [
-                                "Document Class",
-                                "Fonts & Language",
-                                "Page Layout",
-                                "LaTeX & Output",
-                            ]
-                            .iter()
-                            .enumerate()
-                            {
+                        ui.set_min_width(560.0);
+                        let tabs = [
+                            "Document Class",
+                            "Fonts",
+                            "Text Layout",
+                            "Page Layout",
+                            "Page Margins",
+                            "Language",
+                            "Numbering & TOC",
+                            "Bibliography",
+                            "Math Options",
+                            "Output",
+                            "LaTeX Preamble",
+                        ];
+                        ui.horizontal_wrapped(|ui| {
+                            for (idx, label) in tabs.iter().enumerate() {
                                 if ui
                                     .selectable_label(self.settings_tab == idx as u8, *label)
                                     .clicked()
@@ -1416,28 +1768,41 @@ impl LatexApp {
                                     .num_columns(2)
                                     .spacing([10.0, 6.0])
                                     .show(ui, |ui| {
-                                        ui.label("Language");
-                                        egui::ComboBox::from_id_salt("lang_combo")
-                                            .selected_text(self.settings_language.clone())
+                                        ui.label("Default family");
+                                        egui::ComboBox::from_id_salt("font_default_combo")
+                                            .selected_text(self.settings_font_default.clone())
                                             .show_ui(ui, |ui| {
-                                                for l in [
-                                                    "english", "italian", "french", "german",
-                                                    "spanish", "portuguese", "dutch", "polish",
-                                                    "russian", "swedish", "greek", "czech",
+                                                for v in [
+                                                    "default", "roman", "sans", "typewriter",
                                                 ] {
                                                     if ui
                                                         .selectable_label(
-                                                            self.settings_language == l,
-                                                            l,
+                                                            self.settings_font_default == v,
+                                                            v,
                                                         )
                                                         .clicked()
                                                     {
-                                                        self.settings_language = l.to_string();
+                                                        self.settings_font_default =
+                                                            v.to_string();
                                                     }
                                                 }
                                             });
                                         ui.end_row();
-                                        ui.label("Base font size");
+                                        for (label, value) in [
+                                            ("Roman", &mut self.settings_roman),
+                                            ("Sans Serif", &mut self.settings_sans),
+                                            ("Typewriter", &mut self.settings_typewriter),
+                                            ("Math", &mut self.settings_math),
+                                        ] {
+                                            ui.label(label);
+                                            ui.add(
+                                                egui::TextEdit::singleline(value)
+                                                    .desired_width(180.0)
+                                                    .hint_text("default / font name"),
+                                            );
+                                            ui.end_row();
+                                        }
+                                        ui.label("Base size");
                                         egui::ComboBox::from_id_salt("font_combo")
                                             .selected_text(self.settings_font.clone())
                                             .show_ui(ui, |ui| {
@@ -1455,43 +1820,81 @@ impl LatexApp {
                                             });
                                         ui.end_row();
                                     });
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.checkbox(
+                                        &mut self.settings_non_tex_fonts,
+                                        "Use non-TeX fonts (fontspec)",
+                                    );
+                                    ui.checkbox(&mut self.settings_font_sc, "True small caps");
+                                    ui.checkbox(&mut self.settings_font_osf, "Old style figures");
+                                    ui.checkbox(&mut self.settings_microtype, "Microtype");
+                                    ui.checkbox(
+                                        &mut self.settings_dash_ligatures,
+                                        "Allow line breaks after dashes",
+                                    );
+                                });
                             }
                             2 => {
-                                egui::Grid::new("settings_page_grid")
+                                egui::Grid::new("settings_text_grid")
                                     .num_columns(2)
                                     .spacing([10.0, 6.0])
                                     .show(ui, |ui| {
-                                        ui.label("Paper size");
-                                        egui::ComboBox::from_id_salt("paper_combo")
-                                            .selected_text(self.settings_paper.clone())
+                                        ui.label("Paragraph separation");
+                                        egui::ComboBox::from_id_salt("parasep_combo")
+                                            .selected_text(if self.settings_paragraph_sep == "skip"
+                                            {
+                                                "Skip (vertical space)"
+                                            } else {
+                                                "Indent"
+                                            })
                                             .show_ui(ui, |ui| {
-                                                for p in ["default", "a4", "a5", "b5", "letter"] {
+                                                for (value, label) in [
+                                                    ("indent", "Indent"),
+                                                    ("skip", "Skip (vertical space)"),
+                                                ] {
                                                     if ui
                                                         .selectable_label(
-                                                            self.settings_paper == p,
-                                                            p,
+                                                            self.settings_paragraph_sep == value,
+                                                            label,
                                                         )
                                                         .clicked()
                                                     {
-                                                        self.settings_paper = p.to_string();
+                                                        self.settings_paragraph_sep =
+                                                            value.to_string();
                                                     }
                                                 }
                                             });
                                         ui.end_row();
-                                        ui.label("Orientation");
-                                        egui::ComboBox::from_id_salt("orientation_combo")
-                                            .selected_text(self.settings_orientation.clone())
+                                        ui.label("Paragraph indentation");
+                                        ui.add(
+                                            egui::TextEdit::singleline(
+                                                &mut self.settings_paragraph_indent,
+                                            )
+                                            .desired_width(110.0)
+                                            .hint_text("default, 1em, 2cm"),
+                                        );
+                                        ui.end_row();
+                                        ui.label("Default skip");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.settings_defskip)
+                                                .desired_width(110.0)
+                                                .hint_text("medskip, bigskip, 1cm"),
+                                        );
+                                        ui.end_row();
+                                        ui.label("Table style");
+                                        egui::ComboBox::from_id_salt("tablestyle_combo")
+                                            .selected_text(self.settings_tablestyle.clone())
                                             .show_ui(ui, |ui| {
-                                                for o in ["portrait", "landscape"] {
+                                                for v in ["default", "formal", "booktabs"] {
                                                     if ui
                                                         .selectable_label(
-                                                            self.settings_orientation == o,
-                                                            o,
+                                                            self.settings_tablestyle == v,
+                                                            v,
                                                         )
                                                         .clicked()
                                                     {
-                                                        self.settings_orientation =
-                                                            o.to_string();
+                                                        self.settings_tablestyle =
+                                                            v.to_string();
                                                     }
                                                 }
                                             });
@@ -1522,11 +1925,115 @@ impl LatexApp {
                                             });
                                         ui.end_row();
                                     });
+                            }
+                            3 => {
+                                egui::Grid::new("settings_page_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Paper size");
+                                        egui::ComboBox::from_id_salt("paper_combo")
+                                            .selected_text(self.settings_paper.clone())
+                                            .show_ui(ui, |ui| {
+                                                for p in [
+                                                    "default", "letter", "legal", "executive",
+                                                    "a0", "a1", "a2", "a3", "a4", "a5", "a6",
+                                                    "b0", "b1", "b2", "b3", "b4", "b5", "b6",
+                                                    "c0", "c1", "c2", "c3", "c4", "c5", "c6",
+                                                    "jisb0", "jisb1", "jisb2", "jisb3", "jisb4",
+                                                    "jisb5", "jisb6", "custom",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_paper == p,
+                                                            p,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_paper = p.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Orientation");
+                                        egui::ComboBox::from_id_salt("orientation_combo")
+                                            .selected_text(self.settings_orientation.clone())
+                                            .show_ui(ui, |ui| {
+                                                for o in ["portrait", "landscape"] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_orientation == o,
+                                                            o,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_orientation =
+                                                            o.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Page style");
+                                        egui::ComboBox::from_id_salt("pagestyle_combo")
+                                            .selected_text(self.settings_pagestyle.clone())
+                                            .show_ui(ui, |ui| {
+                                                for v in [
+                                                    "default", "empty", "plain", "headings",
+                                                    "fancy",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_pagestyle == v,
+                                                            v,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_pagestyle =
+                                                            v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        if self.settings_paper == "custom" {
+                                            ui.label("Custom width");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_paper_width,
+                                                )
+                                                .desired_width(100.0)
+                                                .hint_text("21cm"),
+                                            );
+                                            ui.end_row();
+                                            ui.label("Custom height");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_paper_height,
+                                                )
+                                                .desired_width(100.0)
+                                                .hint_text("29.7cm"),
+                                            );
+                                            ui.end_row();
+                                        }
+                                    });
+                                let mut two_sided = self.settings_sides == "2";
+                                if ui.checkbox(&mut two_sided, "Two-sided document").changed() {
+                                    self.settings_sides = if two_sided { "2" } else { "1" }
+                                        .to_string();
+                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.checkbox(&mut self.settings_suppress_date, "Suppress date");
+                                    ui.checkbox(
+                                        &mut self.settings_justification,
+                                        "Justified text",
+                                    );
+                                });
+                            }
+                            4 => {
                                 ui.checkbox(
                                     &mut self.settings_use_geometry,
                                     "Custom page margins (geometry package)",
                                 );
-                                if self.settings_use_geometry {
+                                ui.add_enabled_ui(self.settings_use_geometry, |ui| {
                                     egui::Grid::new("settings_margins_grid")
                                         .num_columns(4)
                                         .spacing([8.0, 6.0])
@@ -1536,14 +2043,14 @@ impl LatexApp {
                                                 egui::TextEdit::singleline(
                                                     &mut self.settings_margin_left,
                                                 )
-                                                .desired_width(70.0),
+                                                .desired_width(80.0),
                                             );
                                             ui.label("Right");
                                             ui.add(
                                                 egui::TextEdit::singleline(
                                                     &mut self.settings_margin_right,
                                                 )
-                                                .desired_width(70.0),
+                                                .desired_width(80.0),
                                             );
                                             ui.end_row();
                                             ui.label("Top");
@@ -1551,18 +2058,262 @@ impl LatexApp {
                                                 egui::TextEdit::singleline(
                                                     &mut self.settings_margin_top,
                                                 )
-                                                .desired_width(70.0),
+                                                .desired_width(80.0),
                                             );
                                             ui.label("Bottom");
                                             ui.add(
                                                 egui::TextEdit::singleline(
                                                     &mut self.settings_margin_bottom,
                                                 )
-                                                .desired_width(70.0),
+                                                .desired_width(80.0),
                                             );
                                             ui.end_row();
                                         });
-                                }
+                                    egui::Grid::new("settings_margins_extra_grid")
+                                        .num_columns(4)
+                                        .spacing([8.0, 6.0])
+                                        .show(ui, |ui| {
+                                            ui.label("Head height");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_headheight,
+                                                )
+                                                .desired_width(80.0),
+                                            );
+                                            ui.label("Head sep");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_headsep,
+                                                )
+                                                .desired_width(80.0),
+                                            );
+                                            ui.end_row();
+                                            ui.label("Foot skip");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_footskip,
+                                                )
+                                                .desired_width(80.0),
+                                            );
+                                            ui.label("Column sep");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_columnsep,
+                                                )
+                                                .desired_width(80.0),
+                                            );
+                                            ui.end_row();
+                                        });
+                                });
+                            }
+                            5 => {
+                                egui::Grid::new("settings_lang_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Language");
+                                        egui::ComboBox::from_id_salt("lang_combo")
+                                            .selected_text(self.settings_language.clone())
+                                            .show_ui(ui, |ui| {
+                                                for l in [
+                                                    "english", "italian", "french", "german",
+                                                    "spanish", "portuguese", "dutch", "polish",
+                                                    "russian", "swedish", "greek", "czech",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_language == l,
+                                                            l,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_language = l.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Quotation style");
+                                        egui::ComboBox::from_id_salt("quotes_style_combo")
+                                            .selected_text(self.settings_quotes_style.clone())
+                                            .show_ui(ui, |ui| {
+                                                for v in [
+                                                    "english", "swedish", "german", "polish",
+                                                    "swiss", "danish", "plain", "british",
+                                                    "french", "frenchin", "russian", "cjk",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_quotes_style == v,
+                                                            v,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_quotes_style =
+                                                            v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                    });
+                            }
+                            6 => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Section numbering depth:");
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.settings_secnumdepth)
+                                            .range(-1..=6),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Table of contents depth:");
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.settings_tocdepth)
+                                            .range(-1..=6),
+                                    );
+                                });
+                            }
+                            7 => {
+                                egui::Grid::new("settings_bib_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Citation engine");
+                                        egui::ComboBox::from_id_salt("cite_engine_combo")
+                                            .selected_text(self.settings_cite_engine.clone())
+                                            .show_ui(ui, |ui| {
+                                                for v in [
+                                                    "basic", "natbib", "biblatex",
+                                                    "biblatex-natbib", "jurabib",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_cite_engine == v,
+                                                            v,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_cite_engine =
+                                                            v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Engine type");
+                                        egui::ComboBox::from_id_salt("cite_type_combo")
+                                            .selected_text(self.settings_cite_engine_type.clone())
+                                            .show_ui(ui, |ui| {
+                                                for v in [
+                                                    "default", "numerical", "authoryear",
+                                                    "authornumber",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_cite_engine_type == v,
+                                                            v,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_cite_engine_type =
+                                                            v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Bibliography style");
+                                        ui.add(
+                                            egui::TextEdit::singleline(
+                                                &mut self.settings_biblio_style,
+                                            )
+                                            .desired_width(140.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("Bibliography options");
+                                        ui.add(
+                                            egui::TextEdit::singleline(
+                                                &mut self.settings_biblio_opts,
+                                            )
+                                            .desired_width(220.0)
+                                            .hint_text("style options"),
+                                        );
+                                        ui.end_row();
+                                    });
+                                ui.checkbox(
+                                    &mut self.settings_use_bibtopic,
+                                    "Multiple bibliographies (bibtopic)",
+                                );
+                            }
+                            8 => {
+                                ui.checkbox(
+                                    &mut self.settings_math_indent,
+                                    "Indent displayed formulas instead of centering",
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.label("Indentation:");
+                                    ui.add_enabled(
+                                        self.settings_math_indent,
+                                        egui::TextEdit::singleline(
+                                            &mut self.settings_math_indent_value,
+                                        )
+                                        .desired_width(90.0)
+                                        .hint_text("default, 2em"),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Formula numbering side:");
+                                    egui::ComboBox::from_id_salt("math_side_combo")
+                                        .selected_text(self.settings_math_numbering_side.clone())
+                                        .show_ui(ui, |ui| {
+                                            for v in ["default", "left", "right"] {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.settings_math_numbering_side == v,
+                                                        v,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.settings_math_numbering_side =
+                                                        v.to_string();
+                                                }
+                                            }
+                                        });
+                                });
+                            }
+                            9 => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Default output format:");
+                                    egui::ComboBox::from_id_salt("default_output_combo")
+                                        .selected_text(
+                                            self.settings_default_output_format.clone(),
+                                        )
+                                        .show_ui(ui, |ui| {
+                                            for v in [
+                                                "default", "pdf2", "pdf", "dvi", "html",
+                                                "docbook", "text",
+                                            ] {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.settings_default_output_format == v,
+                                                        v,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.settings_default_output_format =
+                                                        v.to_string();
+                                                }
+                                            }
+                                        });
+                                });
+                                ui.checkbox(
+                                    &mut self.settings_output_sync,
+                                    "Synchronize with output (SyncTeX)",
+                                );
+                                ui.label(
+                                    RichText::new(
+                                        "Output format and forward/reverse-search preferences; LaTeX compilation always uses the selected engine in the LaTeX Preamble tab.",
+                                    )
+                                    .small()
+                                    .color(self.palette.muted),
+                                );
                             }
                             _ => {
                                 ui.horizontal(|ui| {
@@ -1594,7 +2345,7 @@ impl LatexApp {
                                 ui.add(
                                     egui::TextEdit::multiline(&mut self.settings_preamble)
                                         .font(egui::FontId::monospace(12.0))
-                                        .desired_rows(6)
+                                        .desired_rows(8)
                                         .desired_width(f32::INFINITY),
                                 );
                             }
