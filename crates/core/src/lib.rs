@@ -2,14 +2,17 @@
 //! import, system-LaTeX compilation and project zip export.
 
 pub mod compile;
+pub mod export;
 pub mod latex;
 pub mod lyx;
 pub mod model;
+pub mod texmacros;
 
 pub use compile::{
-    CompileError, CompileOptions, CompileResult, Engine, compile_document, export_zip,
+    CompileError, CompileOptions, CompileResult, Engine, compile_document, compile_dvi, export_zip,
     export_zip_with_assets, referenced_files,
 };
+pub use export::{export_docbook, export_html, export_text};
 pub use latex::{export as export_latex, import_tex};
 pub use lyx::{LyxError, parse as parse_lyx, write as write_lyx};
 pub use model::*;

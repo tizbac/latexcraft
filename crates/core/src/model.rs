@@ -1399,6 +1399,9 @@ pub struct Table {
     pub features: String,
     pub columns: Vec<String>,
     pub rows: Vec<Vec<TableCell>>,
+    /// Raw `<row ...>` tags, parallel to `rows` (empty entries mean plain `<row>`).
+    #[serde(default)]
+    pub row_tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1432,6 +1435,7 @@ impl Table {
             features: "<features tabularvalignment=\"middle\">".to_string(),
             columns,
             rows: cells,
+            row_tags: Vec::new(),
         };
         table.sync_tags();
         table
@@ -1485,6 +1489,12 @@ impl Table {
             })
             .collect();
         self.rows.insert(at, row);
+        if self.row_tags.len() < self.rows.len() {
+            self.row_tags.resize(self.rows.len(), "<row>".to_string());
+        } else {
+            self.row_tags
+                .insert(at.min(self.row_tags.len()), "<row>".to_string());
+        }
         self.sync_tags();
     }
 
@@ -1518,6 +1528,9 @@ impl Table {
             return false;
         }
         self.rows.remove(at);
+        if at < self.row_tags.len() {
+            self.row_tags.remove(at);
+        }
         self.sync_tags();
         true
     }
@@ -1546,7 +1559,17 @@ impl Table {
             return false;
         };
         let insert_at = (at + 1).min(self.rows.len());
+        let tag = self
+            .row_tags
+            .get(at)
+            .cloned()
+            .unwrap_or_else(|| "<row>".to_string());
         self.rows.insert(insert_at, row);
+        if self.row_tags.len() < self.rows.len() {
+            self.row_tags.resize(self.rows.len(), "<row>".to_string());
+        }
+        self.row_tags
+            .insert(insert_at.min(self.row_tags.len()), tag);
         self.sync_tags();
         true
     }
@@ -1578,6 +1601,9 @@ impl Table {
             return false;
         }
         self.rows.swap(at, at - 1);
+        if at < self.row_tags.len() && at - 1 < self.row_tags.len() {
+            self.row_tags.swap(at, at - 1);
+        }
         self.sync_tags();
         true
     }
@@ -1588,6 +1614,9 @@ impl Table {
             return false;
         }
         self.rows.swap(at, at + 1);
+        if at + 1 < self.row_tags.len() && at < self.row_tags.len() {
+            self.row_tags.swap(at, at + 1);
+        }
         self.sync_tags();
         true
     }
@@ -1687,6 +1716,50 @@ impl Table {
                 *line = set_tag_attr(line, "alignment", "left");
             }
         }
+    }
+
+    pub fn set_column_varwidth(&mut self, col: usize, variable: bool) {
+        if let Some(line) = self.columns.get_mut(col) {
+            *line = set_tag_attr(line, "varwidth", if variable { "true" } else { "false" });
+            if variable {
+                *line = set_tag_attr(line, "width", "0pt");
+            }
+        }
+    }
+
+    pub fn column_is_varwidth(&self, col: usize) -> bool {
+        self.columns
+            .get(col)
+            .and_then(|line| tag_attr(line, "varwidth"))
+            .as_deref()
+            == Some("true")
+    }
+
+    pub fn set_row_attr(&mut self, row: usize, attr: &str, enabled: bool) {
+        self.sync_tags();
+        if row >= self.rows.len()
+            || !matches!(attr, "endfirsthead" | "endhead" | "endfoot" | "endlastfoot")
+        {
+            return;
+        }
+        if self.row_tags.len() < self.rows.len() {
+            self.row_tags.resize(self.rows.len(), "<row>".to_string());
+        }
+        let value = if enabled { "true" } else { "false" };
+        if let Some(tag) = self.row_tags.get_mut(row) {
+            if tag.trim().is_empty() {
+                *tag = "<row>".to_string();
+            }
+            *tag = set_tag_attr(tag, attr, value);
+        }
+    }
+
+    pub fn row_has_attr(&self, row: usize, attr: &str) -> bool {
+        self.row_tags
+            .get(row)
+            .and_then(|tag| tag_attr(tag, attr))
+            .as_deref()
+            == Some("true")
     }
 
     pub fn set_table_rotation(&mut self, degrees: i32) {
@@ -1906,6 +1979,10 @@ impl Table {
                 .push("<column alignment=\"center\" valignment=\"top\" width=\"0pt\">".to_string());
         }
         self.columns.truncate(cols);
+        if self.row_tags.len() < self.rows.len() {
+            self.row_tags.resize(self.rows.len(), "<row>".to_string());
+        }
+        self.row_tags.truncate(self.rows.len());
         self.open_tag = set_tag_attr(&self.open_tag, "rows", &self.rows.len().to_string());
         self.open_tag = set_tag_attr(&self.open_tag, "columns", &cols.to_string());
         let align_of = |i: usize, columns: &[String]| {
@@ -2192,7 +2269,7 @@ pub fn special_char_display(name: &str) -> &'static str {
         "menuseparator" => "»",
         "ldots" => "…",
         "endofsentence" => ".",
-        "softhyphen" => "",
+        "softhyphen" | "hyphenation" => "",
         "breakableslash" => "/",
         "allowbreak" => "",
         "ligaturebreak" => "",

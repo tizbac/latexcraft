@@ -216,6 +216,10 @@ mod web {
             SaveFormat::Tex => "application/x-tex;charset=utf-8",
             SaveFormat::Zip => "application/zip",
             SaveFormat::Pdf => "application/pdf",
+            SaveFormat::Text => "text/plain;charset=utf-8",
+            SaveFormat::Html => "text/html;charset=utf-8",
+            SaveFormat::Docbook => "application/xml;charset=utf-8",
+            SaveFormat::Dvi => "application/x-dvi",
         }
     }
 

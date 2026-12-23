@@ -214,6 +214,73 @@ pub fn compile_document(
     Err(CompileError::UnsupportedPlatform)
 }
 
+/// Compile the document to DVI with the system `latex` engine (desktop only).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn compile_dvi(doc: &Document, options: &CompileOptions) -> Result<Vec<u8>, CompileError> {
+    use std::process::Command;
+    let mut tex = crate::latex::export(doc);
+    if doc.header.use_non_tex_fonts() {
+        tex = tex.replace("\\usepackage{fontspec}\n", "");
+    }
+    let work = std::env::temp_dir().join(format!(
+        "latexcraft-dvi-{}-{}",
+        std::process::id(),
+        now_nanos()
+    ));
+    std::fs::create_dir_all(&work).map_err(|e| CompileError::Io(e.to_string()))?;
+    let tex_path = work.join("latexcraft-main.tex");
+    std::fs::write(&tex_path, &tex).map_err(|e| CompileError::Io(e.to_string()))?;
+    let cwd = options
+        .source_dir
+        .clone()
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| work.clone());
+    let passes =
+        if tex.contains("\\ref{") || tex.contains("\\cite{") || tex.contains("\\tableofcontents") {
+            2
+        } else {
+            1
+        };
+    let mut result = Ok(Vec::new());
+    for _ in 0..passes {
+        let output = Command::new("latex")
+            .arg("-interaction=nonstopmode")
+            .arg(format!("-output-directory={}", work.display()))
+            .arg(&tex_path)
+            .current_dir(&cwd)
+            .output();
+        match output {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                result = Err(CompileError::Io(format!("latex failed: {stderr}{stdout}")));
+                break;
+            }
+            Err(e) => {
+                result = Err(CompileError::Spawn {
+                    program: "latex".to_string(),
+                    message: e.to_string(),
+                });
+                break;
+            }
+        }
+    }
+    if result.is_ok() {
+        match std::fs::read(work.join("latexcraft-main.dvi")) {
+            Ok(bytes) => result = Ok(bytes),
+            Err(e) => result = Err(CompileError::Io(format!("DVI output missing: {e}"))),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn compile_dvi(_doc: &Document, _options: &CompileOptions) -> Result<Vec<u8>, CompileError> {
+    Err(CompileError::UnsupportedPlatform)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn now_nanos() -> u128 {
     std::time::SystemTime::now()

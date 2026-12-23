@@ -1069,3 +1069,126 @@ fn ipa_and_extended_info_exports() {
             .any(|r| matches!(r, Inline::Nested(n) if n.kind == "IPA"))
     );
 }
+
+#[test]
+fn tex_macro_expansion_imports_expanded_text() {
+    let src = r#"\documentclass{article}
+\newcommand{\hello}[2]{Hello #1 and #2}
+\newcommand{\boldword}[1]{\textbf{#1}}
+\def\pair#1#2{(#1,#2)}
+\DeclareMathOperator{\rank}{rank}
+\begin{document}
+\hello{Ada}{Grace} \boldword{world} \pair{a}{b} $\rank A$
+\end{document}
+"#;
+    let expanded = latexcraft_core::texmacros::expand_tex_macros(src);
+    assert!(expanded.contains("Hello Ada and Grace"), "{expanded}");
+    assert!(expanded.contains("\\textbf{world}"), "{expanded}");
+    assert!(expanded.contains("(a,b)"), "{expanded}");
+    assert!(expanded.contains("\\operatorname{rank}"), "{expanded}");
+    assert!(!expanded.contains("\\newcommand"));
+    let doc = import_tex(src.as_bytes()).expect("import");
+    let text = doc.plain_text();
+    assert!(text.contains("Ada") && text.contains("Grace"), "{text}");
+}
+
+#[test]
+fn additional_exports_and_formula_macro() {
+    let mut doc = sample();
+    doc.blocks.push(Block::new("Standard"));
+    let last = doc.blocks.last_mut().unwrap();
+    last.runs.push(Inline::Nested(NestedInset {
+        kind: "FormulaMacro".into(),
+        opts: Vec::new(),
+        blocks: Vec::new(),
+        raw_body: vec!["\\newcommand{\\foo}[1][x]{#1^2}".to_string()],
+    }));
+    last.runs.push(Inline::SpecialChar {
+        name: "hyphenation".into(),
+        fmt: CharFmt::default(),
+    });
+    last.runs.push(Inline::SpecialChar {
+        name: "endofsentence".into(),
+        fmt: CharFmt::default(),
+    });
+    let tex = export_latex(&doc);
+    assert!(tex.contains("\\newcommand{\\foo}[1][x]{#1^2}"), "{tex}");
+    assert!(tex.contains("\\-"), "{tex}");
+    assert!(tex.contains("\\@."), "{tex}");
+    let text = export_text(&doc);
+    assert!(
+        text.contains("Sample Document") && text.contains("Footnote text")
+            || text.contains("[Footnote text]"),
+        "{text}"
+    );
+    let html = export_html(&doc);
+    assert!(html.contains("<!DOCTYPE html>"));
+    assert!(
+        html.contains("<h1 class=\"title\">Sample Document</h1>"),
+        "{html}"
+    );
+    assert!(html.contains("<strong>world</strong>"), "{html}");
+    assert!(html.contains("MathJax"), "{html}");
+    let docbook = export_docbook(&doc);
+    assert!(docbook.contains("xmlns=\"http://docbook.org/ns/docbook\""));
+    assert!(docbook.contains("<article"));
+    assert!(
+        docbook.contains("<emphasis role=\"bold\">world</emphasis>"),
+        "{docbook}"
+    );
+}
+
+#[test]
+fn table_varwidth_and_longtable_roundtrip_export() {
+    let mut table = Table::new(2, 2);
+    table.set_cell_text(0, 0, "Head");
+    table.set_cell_text(1, 0, "Body");
+    table.set_column_varwidth(0, true);
+    table.set_column_varwidth(1, true);
+    table.set_longtable(true);
+    table.set_booktabs(true);
+    table.set_row_attr(0, "endfirsthead", true);
+    table.set_row_attr(0, "endhead", true);
+    table.set_row_attr(1, "endfoot", true);
+    table.set_row_attr(1, "endlastfoot", true);
+    let mut doc = Document::new();
+    doc.blocks[0].runs.push(Inline::Tabular { table });
+    let lyx = write_lyx(&doc);
+    assert!(lyx.contains("varwidth=\"true\""), "{lyx}");
+    assert!(lyx.contains("endfirsthead=\"true\""), "{lyx}");
+    let back = parse_lyx(&lyx).expect("parse");
+    let t = back.blocks[0]
+        .runs
+        .iter()
+        .find_map(|r| match r {
+            Inline::Tabular { table } => Some(table),
+            _ => None,
+        })
+        .unwrap();
+    assert!(t.column_is_varwidth(0));
+    assert!(t.row_has_attr(0, "endhead"));
+    let tex = export_latex(&doc);
+    assert!(tex.contains("\\begin{xltabular}{\\linewidth}"), "{tex}");
+    assert!(tex.matches("}X").count() >= 2, "{tex}");
+    assert!(tex.contains("\\usepackage{xltabular}"), "{tex}");
+    assert!(tex.contains("\\endfirsthead"), "{tex}");
+    assert!(tex.contains("\\endlastfoot"), "{tex}");
+}
+
+#[test]
+fn settings_encoding_language_package_and_math_package_modes() {
+    let mut doc = Document::new();
+    doc.header.set("inputencoding", "latin1");
+    doc.header.set("fontencoding", "LY1");
+    doc.header.set("language_package", "polyglossia");
+    doc.header.set("language", "italian");
+    doc.header.set("use_package esint", "2");
+    doc.header.set("use_package mathdots", "0");
+    let tex = export_latex(&doc);
+    assert!(tex.contains("\\usepackage[LY1]{fontenc}"), "{tex}");
+    assert!(tex.contains("\\usepackage[latin1]{inputenc}"), "{tex}");
+    assert!(tex.contains("\\usepackage{polyglossia}"), "{tex}");
+    assert!(tex.contains("\\setdefaultlanguage{italian}"), "{tex}");
+    assert!(tex.contains("\\usepackage{esint}"), "{tex}");
+    assert!(!tex.contains("\\usepackage{mathdots}"), "{tex}");
+}

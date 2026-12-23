@@ -382,6 +382,7 @@ impl LatexApp {
         match &kind {
             DialogKind::Formula { display } => {
                 self.formula_text.clear();
+                self.math_label.clear();
                 let _ = display;
             }
             DialogKind::EditFormula { path, index, .. } => {
@@ -389,16 +390,19 @@ impl LatexApp {
                     Some(Inline::Formula { source }) => Some(source.clone()),
                     _ => None,
                 });
-                self.formula_text = source
-                    .map(|s| crate::math_render::clean_source(&s))
-                    .unwrap_or_default();
+                let raw = source.unwrap_or_default();
+                self.math_label = extract_math_label(&raw);
+                self.formula_text = crate::math_render::clean_source(&raw);
             }
             DialogKind::Graphics => open_graphics_new(self),
             DialogKind::Link => {
                 self.link_url.clear();
                 self.link_text.clear();
             }
-            DialogKind::Label => self.label_name.clear(),
+            DialogKind::Label => {
+                self.label_name.clear();
+                self.label_target = None;
+            }
             DialogKind::Reference => {
                 self.ref_name.clear();
                 self.ref_format = "ref".to_string();
@@ -437,11 +441,32 @@ impl LatexApp {
                 self.bib_style = "plain".to_string();
                 self.bib_print = "btPrintCited".to_string();
                 self.bib_options.clear();
+                self.bib_discovered.clear();
+                self.bib_preview.clear();
             }
-            DialogKind::Index => self.index_term.clear(),
+            DialogKind::Index => {
+                self.index_term.clear();
+                self.index_name = "idx".to_string();
+                self.index_sortkey.clear();
+                self.index_subentry.clear();
+                self.index_see.clear();
+                self.index_seealso.clear();
+                self.index_range = "none".to_string();
+                self.index_pageformat = "default".to_string();
+            }
+            DialogKind::IndexPrint { nomenclature } => {
+                if *nomenclature {
+                    self.nomencl_print_width_mode = "auto".to_string();
+                    self.nomencl_print_width = "3cm".to_string();
+                } else {
+                    self.index_print_name = "idx".to_string();
+                }
+            }
             DialogKind::Nomenclature => {
                 self.nomencl_symbol.clear();
                 self.nomencl_description.clear();
+                self.nomencl_prefix.clear();
+                self.nomencl_literal = false;
             }
             DialogKind::Space => {
                 self.space_kind = "~".to_string();
@@ -581,6 +606,8 @@ impl LatexApp {
                 self.external_filename.clear();
                 self.external_extra.clear();
                 self.external_rotate = "0".to_string();
+                self.external_options.clear();
+                self.external_output.clear();
             }
             DialogKind::Symbols => {
                 self.symbol_category = "Greek".to_string();
@@ -599,6 +626,9 @@ impl LatexApp {
                 self.macro_name = "mycommand".to_string();
                 self.macro_args = 1;
                 self.macro_body.clear();
+                self.macro_optional = false;
+                self.macro_default.clear();
+                self.macro_greedy = false;
             }
             DialogKind::Spellchecker => self.spell_output.clear(),
             DialogKind::Thesaurus => {
@@ -610,7 +640,11 @@ impl LatexApp {
                 self.tex_info_text = self.backend.tex_info();
             }
             DialogKind::Compare => self.compare_output.clear(),
-            DialogKind::Preferences => {}
+            DialogKind::Preferences => {
+                self.prefs_tab = 0;
+                self.reconfigure_output.clear();
+            }
+            DialogKind::Manual(_) => {}
             DialogKind::Ipa => {
                 self.ipa_kind = "ipa".to_string();
                 self.ipa_content.clear();
@@ -625,6 +659,45 @@ impl LatexApp {
             }
             DialogKind::CodeBlock => {
                 self.code_text.clear();
+                self.code_layout = "Verbatim".to_string();
+                self.code_use_listing = false;
+                self.code_language = "Python".to_string();
+            }
+            DialogKind::TableSettings => {
+                self.table_settings_tab = 0;
+                if let Some(table) = self.selected_table().cloned() {
+                    let features = table.features.clone();
+                    self.table_settings_valign = tag_attr_public(&features, "tabularvalignment")
+                        .unwrap_or_else(|| "middle".to_string());
+                    self.table_settings_rotate =
+                        tag_attr_public(&features, "rotate").unwrap_or_else(|| "0".to_string());
+                    self.table_settings_booktabs = table.is_booktabs();
+                    self.table_settings_longtable = table.is_longtable();
+                    let col = self.selected_cell.map(|c| c.1).unwrap_or(0);
+                    let col_tag = table.columns.get(col).cloned().unwrap_or_default();
+                    self.table_settings_col_width = tag_attr_public(&col_tag, "width")
+                        .filter(|w| w != "0pt")
+                        .unwrap_or_else(|| "2cm".to_string());
+                    self.table_settings_varwidth = table.column_is_varwidth(col);
+                    let cell = self.selected_cell.unwrap_or((0, 0, 0));
+                    let cell_tag = table
+                        .rows
+                        .get(cell.0)
+                        .and_then(|r| r.get(cell.1))
+                        .map(|c| c.open_tag.clone())
+                        .unwrap_or_default();
+                    self.table_settings_cell_valign = tag_attr_public(&cell_tag, "valignment")
+                        .unwrap_or_else(|| "top".to_string());
+                    self.table_settings_cell_align = tag_attr_public(&cell_tag, "alignment")
+                        .unwrap_or_else(|| "center".to_string());
+                    self.table_settings_cell_rotate =
+                        tag_attr_public(&cell_tag, "rotate").unwrap_or_else(|| "0".to_string());
+                    self.table_settings_header_row = table.row_has_attr(0, "endhead");
+                    self.table_settings_first_header = table.row_has_attr(0, "endfirsthead");
+                    let last = table.rows.len().saturating_sub(1);
+                    self.table_settings_footer_row = table.row_has_attr(last, "endfoot");
+                    self.table_settings_last_footer = table.row_has_attr(last, "endlastfoot");
+                }
             }
             DialogKind::DocumentSettings => {
                 self.settings_class = self.doc.header.textclass();
@@ -878,6 +951,109 @@ impl LatexApp {
                 self.settings_color_background =
                     self.doc.header.get("backgroundcolor").unwrap_or_default();
                 self.settings_color_box = self.doc.header.get("boxbgcolor").unwrap_or_default();
+                self.settings_encoding = self
+                    .doc
+                    .header
+                    .get("inputencoding")
+                    .unwrap_or_else(|| "utf8".to_string());
+                self.settings_fontencoding = self
+                    .doc
+                    .header
+                    .get("fontencoding")
+                    .unwrap_or_else(|| "auto".to_string());
+                self.settings_font_options = self
+                    .doc
+                    .header
+                    .get("font_options")
+                    .unwrap_or_default()
+                    .trim_matches('"')
+                    .to_string();
+                self.settings_font_scale_sf = self
+                    .doc
+                    .header
+                    .get("font_sf_scale")
+                    .and_then(|v| v.split_whitespace().next().map(str::to_string))
+                    .unwrap_or_else(|| "100".to_string());
+                self.settings_font_scale_tt = self
+                    .doc
+                    .header
+                    .get("font_tt_scale")
+                    .and_then(|v| v.split_whitespace().next().map(str::to_string))
+                    .unwrap_or_else(|| "100".to_string());
+                self.settings_language_package = self
+                    .doc
+                    .header
+                    .get("language_package")
+                    .unwrap_or_else(|| "default".to_string());
+                self.settings_shell_escape = self
+                    .doc
+                    .header
+                    .get("shell_escape")
+                    .is_some_and(|v| !matches!(v.trim(), "0" | "false"));
+                self.settings_html_math_output = self
+                    .doc
+                    .header
+                    .get("html_math_output")
+                    .unwrap_or_else(|| "0".to_string());
+                self.settings_html_css_as_file = self
+                    .doc
+                    .header
+                    .get("html_css_as_file")
+                    .is_some_and(|v| !matches!(v.trim(), "0" | "false"));
+                self.settings_html_be_strict = self
+                    .doc
+                    .header
+                    .get("html_be_strict")
+                    .is_some_and(|v| v.trim() == "true");
+                self.settings_docbook_table_output = self
+                    .doc
+                    .header
+                    .get("docbook_table_output")
+                    .unwrap_or_else(|| "0".to_string());
+                const MATH_PACKAGES: [&str; 10] = [
+                    "amsmath",
+                    "amssymb",
+                    "cancel",
+                    "esint",
+                    "mathdots",
+                    "mathtools",
+                    "mhchem",
+                    "stackrel",
+                    "stmaryrd",
+                    "undertilde",
+                ];
+                self.settings_math_packages = MATH_PACKAGES
+                    .iter()
+                    .map(|pkg| {
+                        let mode = self
+                            .doc
+                            .header
+                            .get(&format!("use_package {pkg}"))
+                            .and_then(|v| {
+                                v.split_whitespace()
+                                    .next()
+                                    .and_then(|n| n.parse::<u8>().ok())
+                            })
+                            .unwrap_or_else(|| {
+                                self.doc
+                                    .header
+                                    .lines
+                                    .iter()
+                                    .find_map(|line| {
+                                        let rest = line.trim().strip_prefix("\\use_package ")?;
+                                        let mut parts = rest.split_whitespace();
+                                        let name = parts.next()?;
+                                        if name == *pkg {
+                                            parts.next().and_then(|n| n.parse::<u8>().ok())
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .unwrap_or(1)
+                            });
+                        ((*pkg).to_string(), mode)
+                    })
+                    .collect();
             }
             _ => {}
         }
@@ -898,6 +1074,7 @@ impl LatexApp {
                 if inner.is_empty() {
                     return;
                 }
+                let inner = apply_math_label(&inner, self.math_label.trim());
                 let source = if display {
                     format!("\\[\n{inner}\n\\]")
                 } else {
@@ -919,6 +1096,7 @@ impl LatexApp {
                 if source.is_empty() {
                     return;
                 }
+                let source = apply_math_label(&source, self.math_label.trim());
                 if display {
                     let source = if source.starts_with("\\[") || source.starts_with("\\begin") {
                         source
@@ -955,6 +1133,58 @@ impl LatexApp {
                 table.sync_tags();
                 self.append_inline(Inline::Tabular { table });
                 self.status = "Table inserted".to_string();
+            }
+            DialogKind::TableSettings => {
+                let Some(cell) = self.selected_cell else {
+                    self.status = "Select a table cell first".to_string();
+                    return;
+                };
+                self.push_undo();
+                let valign = self.table_settings_valign.clone();
+                let rotate = self
+                    .table_settings_rotate
+                    .trim()
+                    .parse::<i32>()
+                    .unwrap_or(0);
+                let booktabs = self.table_settings_booktabs;
+                let longtable = self.table_settings_longtable;
+                let col_width = self.table_settings_col_width.clone();
+                let varwidth = self.table_settings_varwidth;
+                let cell_valign = self.table_settings_cell_valign.clone();
+                let cell_align = self.table_settings_cell_align.clone();
+                let cell_rotate = self
+                    .table_settings_cell_rotate
+                    .trim()
+                    .parse::<i32>()
+                    .unwrap_or(0);
+                let header = self.table_settings_header_row;
+                let first_header = self.table_settings_first_header;
+                let footer = self.table_settings_footer_row;
+                let last_footer = self.table_settings_last_footer;
+                if let Some(table) = self.selected_table_mut() {
+                    table.set_table_valignment(&valign);
+                    table.set_table_rotation(rotate);
+                    table.set_booktabs(booktabs);
+                    table.set_longtable(longtable);
+                    table.set_column_width(cell.1, col_width.trim());
+                    table.set_column_varwidth(cell.1, varwidth);
+                    table.set_column_alignment(cell.1, &cell_align);
+                    table.set_cell_valignment(cell.0, cell.1, &cell_valign);
+                    table.set_cell_rotation(cell.0, cell.1, cell_rotate);
+                    let last = table.rows.len().saturating_sub(1);
+                    table.set_row_attr(0, "endhead", header);
+                    table.set_row_attr(0, "endfirsthead", first_header);
+                    table.set_row_attr(last, "endfoot", footer);
+                    table.set_row_attr(last, "endlastfoot", last_footer);
+                }
+                if let Some(path) = self.selected.clone()
+                    && let Some(top) = self.block(&path).cloned()
+                {
+                    let t = crate::editor::ui_text(&top);
+                    self.edit_buf.insert(path, t);
+                }
+                self.dirty = true;
+                self.status = "Table settings updated".to_string();
             }
             DialogKind::Graphics => {
                 let Some(g) = self.graphics_from_fields() else {
@@ -1099,6 +1329,20 @@ impl LatexApp {
                 let name = self.label_name.trim().to_string();
                 if name.is_empty() {
                     return;
+                }
+                if let Some((path, index)) = self.label_target.clone() {
+                    if let Some(b) = self.block_mut(&path) {
+                        if let Some(Inline::Command(cmd)) = b.runs.get_mut(index) {
+                            if let Some((_, v)) = cmd.props.iter_mut().find(|(k, _)| k == "name") {
+                                *v = quote_prop(&name);
+                            }
+                            let t = crate::editor::ui_text(b);
+                            self.edit_buf.insert(path, t);
+                            self.dirty = true;
+                            self.status = format!("Label updated to {name}");
+                            return;
+                        }
+                    }
                 }
                 self.append_inline(Inline::Command(CommandInset {
                     kind: "label".into(),
@@ -1282,11 +1526,37 @@ impl LatexApp {
                 }
                 let mut b = Block::new("Plain Layout");
                 b.set_plain_text(&term);
+                let add_macro = |b: &mut Block, variant: &str, value: &str| {
+                    if value.trim().is_empty() {
+                        return;
+                    }
+                    let mut inner = Block::new("Plain Layout");
+                    inner.set_plain_text(value.trim());
+                    b.runs.push(Inline::Nested(NestedInset {
+                        kind: format!("IndexMacro {variant}"),
+                        opts: vec!["status open".into()],
+                        blocks: vec![inner],
+                        raw_body: Vec::new(),
+                    }));
+                };
+                add_macro(&mut b, "sortkey", &self.index_sortkey);
+                for sub in self.index_subentry.split(';') {
+                    add_macro(&mut b, "subentry", sub);
+                }
+                add_macro(&mut b, "see", &self.index_see);
+                for other in self.index_seealso.split(';') {
+                    add_macro(&mut b, "seealso", other);
+                }
+                let index_name = if self.index_name.trim().is_empty() {
+                    "idx".to_string()
+                } else {
+                    self.index_name.trim().to_string()
+                };
                 self.append_inline(Inline::Nested(NestedInset {
-                    kind: "Index idx".into(),
+                    kind: format!("Index {index_name}"),
                     opts: vec![
-                        "range none".into(),
-                        "pageformat default".into(),
+                        format!("range {}", self.index_range),
+                        format!("pageformat {}", self.index_pageformat),
                         "status collapsed".into(),
                     ],
                     blocks: vec![b],
@@ -1300,15 +1570,66 @@ impl LatexApp {
                 if symbol.is_empty() && desc.is_empty() {
                     return;
                 }
+                let mut props = vec![
+                    ("LatexCommand".into(), "nomenclature".into()),
+                    ("symbol".into(), quote_prop(&symbol)),
+                    ("description".into(), quote_prop(&desc)),
+                ];
+                let prefix = self.nomencl_prefix.trim();
+                if !prefix.is_empty() {
+                    props.push(("prefix".into(), quote_prop(prefix)));
+                }
+                props.push((
+                    "literal".into(),
+                    if self.nomencl_literal {
+                        "\"true\""
+                    } else {
+                        "\"false\""
+                    }
+                    .to_string(),
+                ));
                 self.append_inline(Inline::Command(CommandInset {
                     kind: "nomenclature".into(),
-                    props: vec![
-                        ("LatexCommand".into(), "nomenclature".into()),
-                        ("symbol".into(), quote_prop(&symbol)),
-                        ("description".into(), quote_prop(&desc)),
-                    ],
+                    props,
                 }));
                 self.status = "Nomenclature entry inserted".to_string();
+            }
+            DialogKind::IndexPrint { nomenclature } => {
+                if nomenclature {
+                    let mut props = vec![
+                        ("LatexCommand".into(), "printnomenclature".into()),
+                        (
+                            "set_width".into(),
+                            quote_prop(self.nomencl_print_width_mode.trim()),
+                        ),
+                    ];
+                    if self.nomencl_print_width_mode == "custom" {
+                        props.push(("width".into(), quote_prop(self.nomencl_print_width.trim())));
+                    }
+                    self.append_inline(Inline::Command(CommandInset {
+                        kind: "nomencl_print".into(),
+                        props,
+                    }));
+                    self.status = "List of nomenclatures inserted".to_string();
+                } else {
+                    let name = if self.index_print_name.trim().is_empty() {
+                        "idx".to_string()
+                    } else {
+                        self.index_print_name.trim().to_string()
+                    };
+                    let mut props = vec![
+                        ("LatexCommand".into(), "printindex".into()),
+                        ("type".into(), quote_prop(&name)),
+                    ];
+                    if name != "idx" {
+                        props.push(("name".into(), quote_prop(&name)));
+                    }
+                    self.append_inline(Inline::Command(CommandInset {
+                        kind: "index_print".into(),
+                        props,
+                    }));
+                    self.status = "List of index entries inserted".to_string();
+                }
             }
             DialogKind::Space => {
                 let kind = self.space_kind.clone();
@@ -1815,12 +2136,7 @@ impl LatexApp {
                 if file.is_empty() {
                     return;
                 }
-                let template = match self.external_template.as_str() {
-                    "PDFPages" | "VectorGraphics" | "RasterImage" | "Inkscape" | "LilyPond" => {
-                        self.external_template.clone()
-                    }
-                    _ => "RasterImage".to_string(),
-                };
+                let template = self.external_template.clone();
                 let mut raw = vec![
                     format!("template {template}"),
                     format!("filename {}", quote_if_needed(&file)),
@@ -1830,6 +2146,12 @@ impl LatexApp {
                         "extra LaTeX \"{}\"",
                         self.external_extra.trim().replace('"', "\\\"")
                     ));
+                }
+                for opt in self.external_options.lines() {
+                    let opt = opt.trim();
+                    if !opt.is_empty() {
+                        raw.push(format!("option \"{}\"", opt.replace('"', "\\\"")));
+                    }
                 }
                 if let Ok(a) = self.external_rotate.trim().parse::<f32>()
                     && a.abs() > 0.001
@@ -1902,25 +2224,40 @@ impl LatexApp {
                 if name.is_empty() {
                     return;
                 }
-                let args = self.macro_args.min(9);
-                let mut preamble = self.doc.header.preamble().unwrap_or_default();
-                if !preamble.ends_with('\n') && !preamble.is_empty() {
-                    preamble.push('\n');
+                let required = self.macro_args.min(9);
+                let optional = self.macro_optional;
+                let total = (required + usize::from(optional)).min(9);
+                let mut definition = format!("\\newcommand{{\\{name}}}");
+                if total > 0 {
+                    definition.push_str(&format!("[{total}]"));
                 }
-                let definition = if args == 0 {
-                    format!("\\newcommand{{\\{name}}}{{{}}}", self.macro_body.trim())
-                } else {
-                    format!(
-                        "\\newcommand{{\\{name}}}[{args}]{{{}}}",
-                        self.macro_body.trim()
-                    )
-                };
-                preamble.push_str(&definition);
-                preamble.push('\n');
+                if optional {
+                    let default = if self.macro_default.trim().is_empty() {
+                        "default".to_string()
+                    } else {
+                        self.macro_default.trim().to_string()
+                    };
+                    definition.push_str(&format!("[{default}]"));
+                }
+                definition.push('{');
+                definition.push_str(self.macro_body.trim());
+                if self.macro_greedy {
+                    // LyX treats the last parameter as greedy; keep the placeholder visible.
+                    definition.push_str("% greedy");
+                }
+                definition.push('}');
                 self.push_undo();
-                self.doc.header.set_preamble(&preamble);
+                if let Some(preamble_inset) = self.selected_block().cloned() {
+                    let _ = preamble_inset;
+                }
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: "FormulaMacro".into(),
+                    opts: Vec::new(),
+                    blocks: Vec::new(),
+                    raw_body: vec![definition.clone()],
+                }));
                 self.dirty = true;
-                self.status = format!("Macro \\{name} added to preamble");
+                self.status = format!("Macro \\{name} defined with {total} argument(s)");
             }
             DialogKind::EditNested => {
                 let Some(target) = self.nested_target.clone() else {
@@ -2045,7 +2382,44 @@ impl LatexApp {
                 if code.trim().is_empty() {
                     return;
                 }
-                let mut b = Block::new("Verbatim");
+                if self.code_use_listing {
+                    let lang = self.code_language.trim();
+                    let opts = if lang.is_empty() {
+                        vec!["status open".to_string()]
+                    } else {
+                        vec![
+                            format!("lstparams \"language={lang}\""),
+                            "status open".to_string(),
+                        ]
+                    };
+                    let blocks: Vec<Block> = code
+                        .lines()
+                        .map(|line| {
+                            let mut b = Block::new("Plain Layout");
+                            b.set_plain_text(line);
+                            b
+                        })
+                        .collect();
+                    let blocks = if blocks.is_empty() {
+                        vec![Block::new("Plain Layout")]
+                    } else {
+                        blocks
+                    };
+                    self.append_inline(Inline::Nested(NestedInset {
+                        kind: "listings".into(),
+                        opts,
+                        blocks,
+                        raw_body: Vec::new(),
+                    }));
+                    self.status = "Program listing inserted".to_string();
+                    return;
+                }
+                let layout = if self.code_layout == "LyX-Code" {
+                    "LyX-Code"
+                } else {
+                    "Verbatim"
+                };
+                let mut b = Block::new(layout);
                 b.set_plain_text(&code);
                 let pos = self
                     .selected
@@ -2056,7 +2430,7 @@ impl LatexApp {
                 self.selected = Some(next_after_public(&pos, &self.doc.blocks));
                 self.dirty = true;
                 self.rebuild_cache();
-                self.status = "Verbatim code block inserted".to_string();
+                self.status = format!("{layout} block inserted");
             }
             DialogKind::DocumentSettings => {
                 let class = self.settings_class.trim().to_string();
@@ -2170,6 +2544,79 @@ impl LatexApp {
                     "use_dash_ligatures",
                     self.settings_dash_ligatures,
                 );
+                self.doc.header.set(
+                    "inputencoding",
+                    if self.settings_encoding.trim().is_empty() {
+                        "utf8"
+                    } else {
+                        self.settings_encoding.trim()
+                    },
+                );
+                self.doc.header.set(
+                    "fontencoding",
+                    if self.settings_fontencoding.trim().is_empty() {
+                        "auto"
+                    } else {
+                        self.settings_fontencoding.trim()
+                    },
+                );
+                let fopts = self.settings_font_options.trim();
+                if fopts.is_empty() {
+                    self.doc.header.remove("font_options");
+                } else {
+                    self.doc.header.set("font_options", &format!("\"{fopts}\""));
+                }
+                let sf_scale = self.settings_font_scale_sf.trim();
+                let sf_scale = if sf_scale.is_empty() { "100" } else { sf_scale };
+                self.doc
+                    .header
+                    .set("font_sf_scale", &format!("{sf_scale} {sf_scale}"));
+                let tt_scale = self.settings_font_scale_tt.trim();
+                let tt_scale = if tt_scale.is_empty() { "100" } else { tt_scale };
+                self.doc
+                    .header
+                    .set("font_tt_scale", &format!("{tt_scale} {tt_scale}"));
+                self.doc.header.set(
+                    "language_package",
+                    if self.settings_language_package.trim().is_empty() {
+                        "default"
+                    } else {
+                        self.settings_language_package.trim()
+                    },
+                );
+                set_bool(
+                    &mut self.doc.header,
+                    "shell_escape",
+                    self.settings_shell_escape,
+                );
+                self.doc
+                    .header
+                    .set("html_math_output", self.settings_html_math_output.trim());
+                self.doc.header.set(
+                    "html_css_as_file",
+                    if self.settings_html_css_as_file {
+                        "1"
+                    } else {
+                        "0"
+                    },
+                );
+                self.doc.header.set(
+                    "html_be_strict",
+                    if self.settings_html_be_strict {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                );
+                self.doc.header.set(
+                    "docbook_table_output",
+                    self.settings_docbook_table_output.trim(),
+                );
+                for (pkg, mode) in &self.settings_math_packages {
+                    self.doc
+                        .header
+                        .set(&format!("use_package {pkg}"), &mode.to_string());
+                }
                 let psep = if self.settings_paragraph_sep == "skip" {
                     "skip"
                 } else {
@@ -2668,6 +3115,7 @@ impl LatexApp {
             DialogKind::Formula { display: false } => "Math (inline)",
             DialogKind::EditFormula { .. } => "Edit Formula",
             DialogKind::Table => "Insert Table",
+            DialogKind::TableSettings => "Table Settings",
             DialogKind::Graphics => {
                 if self.graphics_target.is_some() {
                     "Graphics"
@@ -2681,6 +3129,13 @@ impl LatexApp {
             DialogKind::Citation => "Insert Citation",
             DialogKind::Include => "Include File",
             DialogKind::Index => "Insert Index Entry",
+            DialogKind::IndexPrint { nomenclature } => {
+                if *nomenclature {
+                    "List of Nomenclatures"
+                } else {
+                    "List of Index Entries"
+                }
+            }
             DialogKind::Nomenclature => "Insert Nomenclature Entry",
             DialogKind::TextProperties => "Text Properties",
             DialogKind::Paragraph => "Paragraph Settings",
@@ -2703,6 +3158,19 @@ impl LatexApp {
             DialogKind::TexInfo => "TeX Information",
             DialogKind::Compare => "Compare",
             DialogKind::Preferences => "Preferences",
+            DialogKind::Manual(name) => match name.as_str() {
+                "Intro" => "Introduction Manual",
+                "Tutorial" => "Tutorial Manual",
+                "User Guide" => "User Guide Manual",
+                "Additional" => "Additional Features Manual",
+                "Embedded Objects" => "Embedded Objects Manual",
+                "Math" => "Math Manual",
+                "Customization" => "Customization Manual",
+                "Shortcuts" => "Keyboard Shortcuts Manual",
+                "Commands" => "Command Reference Manual",
+                "LaTeX Configuration" => "LaTeX Configuration Manual",
+                _ => "Manual",
+            },
             DialogKind::Ipa => "Insert IPA",
             DialogKind::CommandBuffer => "Command Buffer",
             DialogKind::Templates => "New from Template",
@@ -2945,6 +3413,77 @@ impl LatexApp {
                                         "Allow line breaks after dashes",
                                     );
                                 });
+                                egui::Grid::new("settings_fonts_adv_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Input encoding");
+                                        egui::ComboBox::from_id_salt("inputenc_combo")
+                                            .selected_text(self.settings_encoding.clone())
+                                            .show_ui(ui, |ui| {
+                                                for v in [
+                                                    "utf8", "latin1", "latin2", "latin5",
+                                                    "koi8-r", "cp1250", "cp1251", "cp1252",
+                                                    "utf8x", "auto",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(self.settings_encoding == v, v)
+                                                        .clicked()
+                                                    {
+                                                        self.settings_encoding = v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Font encoding");
+                                        egui::ComboBox::from_id_salt("fontenc_combo")
+                                            .selected_text(self.settings_fontencoding.clone())
+                                            .show_ui(ui, |ui| {
+                                                for v in [
+                                                    "auto", "T1", "T2A", "T2B", "T2C",
+                                                    "T3", "T4", "T5", "OT1", "LGR", "C70",
+                                                    "LY1",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_fontencoding == v,
+                                                            v,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_fontencoding = v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Font options");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.settings_font_options)
+                                                .desired_width(200.0)
+                                                .hint_text("e.g. ligatures=TeX, Scale=1.1"),
+                                        );
+                                        ui.end_row();
+                                        ui.label("Sans scale / TT scale");
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_font_scale_sf,
+                                                )
+                                                .desired_width(55.0)
+                                                .hint_text("100"),
+                                            );
+                                            ui.label("%");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_font_scale_tt,
+                                                )
+                                                .desired_width(55.0)
+                                                .hint_text("100"),
+                                            );
+                                            ui.label("%");
+                                        });
+                                        ui.end_row();
+                                    });
                             }
                             2 => {
                                 egui::Grid::new("settings_text_grid")
@@ -3141,23 +3680,31 @@ impl LatexApp {
                                 });
                             }
                             4 => {
-                                ui.checkbox(
-                                    &mut self.settings_use_geometry,
-                                    "Custom page margins (geometry package)",
-                                );
+                                let mut default_margins = !self.settings_use_geometry;
+                                if ui
+                                    .checkbox(&mut default_margins, "Default margins (use document class)")
+                                    .changed()
+                                {
+                                    self.settings_use_geometry = !default_margins;
+                                }
                                 ui.add_enabled_ui(self.settings_use_geometry, |ui| {
                                     egui::Grid::new("settings_margins_grid")
                                         .num_columns(4)
                                         .spacing([8.0, 6.0])
                                         .show(ui, |ui| {
-                                            ui.label("Left");
+                                            let (left_label, right_label) = if self.settings_sides == "2" {
+                                                ("Inner", "Outer")
+                                            } else {
+                                                ("Left", "Right")
+                                            };
+                                            ui.label(left_label);
                                             ui.add(
                                                 egui::TextEdit::singleline(
                                                     &mut self.settings_margin_left,
                                                 )
                                                 .desired_width(80.0),
                                             );
-                                            ui.label("Right");
+                                            ui.label(right_label);
                                             ui.add(
                                                 egui::TextEdit::singleline(
                                                     &mut self.settings_margin_right,
@@ -3262,6 +3809,52 @@ impl LatexApp {
                                                     {
                                                         self.settings_quotes_style =
                                                             v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Language package");
+                                        egui::ComboBox::from_id_salt("lang_package_combo")
+                                            .selected_text(match self.settings_language_package.as_str() {
+                                                "babel" => "Babel",
+                                                "polyglossia" => "Polyglossia (XeTeX/LuaTeX)",
+                                                "none" => "None",
+                                                _ => "Automatic",
+                                            })
+                                            .show_ui(ui, |ui| {
+                                                for (v, label) in [
+                                                    ("default", "Automatic"),
+                                                    ("babel", "Babel"),
+                                                    ("polyglossia", "Polyglossia (XeTeX/LuaTeX)"),
+                                                    ("none", "None"),
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_language_package == v,
+                                                            label,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_language_package =
+                                                            v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Input encoding");
+                                        egui::ComboBox::from_id_salt("lang_inputenc_combo")
+                                            .selected_text(self.settings_encoding.clone())
+                                            .show_ui(ui, |ui| {
+                                                for v in [
+                                                    "utf8", "latin1", "latin2", "latin5",
+                                                    "koi8-r", "cp1250", "cp1251", "cp1252",
+                                                    "utf8x", "auto",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(self.settings_encoding == v, v)
+                                                        .clicked()
+                                                    {
+                                                        self.settings_encoding = v.to_string();
                                                     }
                                                 }
                                             });
@@ -3389,6 +3982,30 @@ impl LatexApp {
                                             }
                                         });
                                 });
+                                ui.separator();
+                                ui.label("Math package loading:");
+                                egui::Grid::new("math_packages_grid")
+                                    .num_columns(4)
+                                    .spacing([8.0, 4.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Package");
+                                        ui.label("Auto");
+                                        ui.label("Always");
+                                        ui.label("Never");
+                                        ui.end_row();
+                                        for (pkg, mode) in &mut self.settings_math_packages {
+                                            ui.label(pkg.as_str());
+                                            for value in [1u8, 2u8, 0u8] {
+                                                if ui
+                                                    .selectable_label(*mode == value, if *mode == value { "●" } else { "○" })
+                                                    .clicked()
+                                                {
+                                                    *mode = value;
+                                                }
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
                             }
                             9 => {
                                 ui.horizontal(|ui| {
@@ -3419,13 +4036,75 @@ impl LatexApp {
                                     &mut self.settings_output_sync,
                                     "Synchronize with output (SyncTeX)",
                                 );
-                                ui.label(
-                                    RichText::new(
-                                        "Output format and forward/reverse-search preferences; LaTeX compilation always uses the selected engine in the LaTeX Preamble tab.",
-                                    )
-                                    .small()
-                                    .color(self.palette.muted),
+                                ui.checkbox(
+                                    &mut self.settings_shell_escape,
+                                    "Allow running external programs (shell escape)",
                                 );
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.label("HTML math output:");
+                                    egui::ComboBox::from_id_salt("html_math_combo")
+                                        .selected_text(match self.settings_html_math_output.as_str() {
+                                            "1" => "MathML",
+                                            "2" => "HTML",
+                                            "3" => "Images",
+                                            _ => "MathJax (TeX)",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            for (v, label) in [
+                                                ("0", "MathJax (TeX)"),
+                                                ("1", "MathML"),
+                                                ("2", "HTML"),
+                                                ("3", "Images"),
+                                            ] {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.settings_html_math_output == v,
+                                                        label,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.settings_html_math_output = v.to_string();
+                                                }
+                                            }
+                                        });
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.checkbox(
+                                        &mut self.settings_html_css_as_file,
+                                        "Write CSS as separate file",
+                                    );
+                                    ui.checkbox(
+                                        &mut self.settings_html_be_strict,
+                                        "Strict XHTML 1.0",
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("DocBook table output:");
+                                    egui::ComboBox::from_id_salt("docbook_table_combo")
+                                        .selected_text(match self.settings_docbook_table_output.as_str() {
+                                            "1" => "CALS tables",
+                                            "2" => "HTML tables",
+                                            _ => "Default",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            for (v, label) in [
+                                                ("0", "Default"),
+                                                ("1", "CALS tables"),
+                                                ("2", "HTML tables"),
+                                            ] {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.settings_docbook_table_output == v,
+                                                        label,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.settings_docbook_table_output = v.to_string();
+                                                }
+                                            }
+                                        });
+                                });
                             }
                             10 => {
                                 ui.horizontal(|ui| {
@@ -3476,6 +4155,55 @@ impl LatexApp {
                                 );
                             }
                             12 => {
+                                ui.label("Available modules (click to add/remove):");
+                                let current: Vec<String> = self
+                                    .settings_modules
+                                    .lines()
+                                    .map(|l| l.trim().to_string())
+                                    .filter(|l| !l.is_empty())
+                                    .collect();
+                                egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        for module in [
+                                            "logicalmkup",
+                                            "theorems-ams",
+                                            "theorems-ams-extended",
+                                            "theorems-starred",
+                                            "theorems-numbered",
+                                            "enumitem",
+                                            "foottoenote",
+                                            "hanging",
+                                            "initials",
+                                            "lettrine",
+                                            "linguistics",
+                                            "multicol",
+                                            "multilingual-captions",
+                                            "pdfpages",
+                                            "shapepar",
+                                            "tcolorbox",
+                                            "variable-width-table",
+                                            "varwidth",
+                                            "xcolor",
+                                            "acronym",
+                                            "customHeadersFooters",
+                                            "deleted-footnote",
+                                        ] {
+                                            let present = current.iter().any(|c| c == module);
+                                            if ui
+                                                .selectable_label(present, module)
+                                                .clicked()
+                                            {
+                                                let mut list = current.clone();
+                                                if present {
+                                                    list.retain(|m| m != module);
+                                                } else {
+                                                    list.push(module.to_string());
+                                                }
+                                                self.settings_modules = list.join("\n");
+                                            }
+                                        }
+                                    });
+                                });
                                 ui.label("Layout modules (one name per line):");
                                 ui.add(
                                     egui::TextEdit::multiline(&mut self.settings_modules)
@@ -3484,7 +4212,7 @@ impl LatexApp {
                                         .hint_text("logicalmkup\ntheorems-ams"),
                                 );
                                 ui.label(
-                                    RichText::new("Module names are stored in the document header's \\begin_modules block.")
+                                    RichText::new("Module names are stored in the document header's \\begin_modules block. Custom layouts and commands can be defined in the Local Layout tab.")
                                         .small()
                                         .color(self.palette.muted),
                                 );
@@ -3642,9 +4370,19 @@ impl LatexApp {
                                 .hint_text("x^2 + y^2 = z^2"),
                         );
                         ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Label (optional):");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.math_label)
+                                    .desired_width(220.0)
+                                    .hint_text("eq:energy"),
+                            );
+                        });
+                        ui.add_space(4.0);
                         crate::math_render::preview(ui, &self.formula_text, &self.palette);
                         ui.add_space(4.0);
                         ui.label(if *display { if is_edit { "Displayed formula (\\[...\\])" } else { "Inserted as a displayed formula \\[...\\]." } } else if is_edit { "Inline formula ($...$)" } else { "Inserted inline as $...$." });
+                        ui.label(RichText::new("A label is written as \\label{...} inside the formula and can be referenced with the (reference) — equation format (\\eqref).").small().color(self.palette.muted));
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -3698,6 +4436,137 @@ impl LatexApp {
                                 actions.push(Action::ConfirmDialog);
                             }
                             if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::TableSettings => {
+                        ui.set_min_width(500.0);
+                        ui.horizontal(|ui| {
+                            for (i, label) in ["Table", "Column & Cell", "Longtable Rows"].iter().enumerate() {
+                                if ui
+                                    .selectable_label(self.table_settings_tab == i as u8, *label)
+                                    .clicked()
+                                {
+                                    self.table_settings_tab = i as u8;
+                                }
+                            }
+                        });
+                        ui.separator();
+                        match self.table_settings_tab {
+                            0 => {
+                                egui::Grid::new("table_settings_general")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Vertical alignment");
+                                        egui::ComboBox::from_id_salt("tbl_valign_combo")
+                                            .selected_text(self.table_settings_valign.clone())
+                                            .show_ui(ui, |ui| {
+                                                for v in ["top", "middle", "bottom"] {
+                                                    if ui
+                                                        .selectable_label(self.table_settings_valign == v, v)
+                                                        .clicked()
+                                                    {
+                                                        self.table_settings_valign = v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Rotate table (degrees)");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.table_settings_rotate)
+                                                .desired_width(80.0)
+                                                .hint_text("0, 90, -90, 180"),
+                                        );
+                                        ui.end_row();
+                                    });
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut self.table_settings_booktabs, "Booktabs style");
+                                    ui.checkbox(&mut self.table_settings_longtable, "Multi-page table (longtable)");
+                                });
+                            }
+                            1 => {
+                                ui.label("Selected column:");
+                                ui.checkbox(&mut self.table_settings_varwidth, "Variable width (X column, tabularx)");
+                                ui.horizontal(|ui| {
+                                    ui.label("Fixed width:");
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.table_settings_col_width)
+                                            .desired_width(100.0)
+                                            .hint_text("2cm, 0pt"),
+                                    );
+                                });
+                                ui.separator();
+                                ui.label("Selected cell:");
+                                egui::Grid::new("table_settings_cell_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Alignment");
+                                        egui::ComboBox::from_id_salt("tbl_cell_align_combo")
+                                            .selected_text(self.table_settings_cell_align.clone())
+                                            .show_ui(ui, |ui| {
+                                                for v in ["left", "center", "right", "block", "decimal"] {
+                                                    if ui
+                                                        .selectable_label(self.table_settings_cell_align == v, v)
+                                                        .clicked()
+                                                    {
+                                                        self.table_settings_cell_align = v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Vertical alignment");
+                                        egui::ComboBox::from_id_salt("tbl_cell_valign_combo")
+                                            .selected_text(self.table_settings_cell_valign.clone())
+                                            .show_ui(ui, |ui| {
+                                                for v in ["top", "middle", "bottom"] {
+                                                    if ui
+                                                        .selectable_label(self.table_settings_cell_valign == v, v)
+                                                        .clicked()
+                                                    {
+                                                        self.table_settings_cell_valign = v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Rotate cell (degrees)");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.table_settings_cell_rotate)
+                                                .desired_width(80.0),
+                                        );
+                                        ui.end_row();
+                                    });
+                            }
+                            _ => {
+                                ui.label("Longtable repeating rows (used when Multi-page table is enabled):");
+                                egui::Grid::new("table_settings_longtable_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 5.0])
+                                    .show(ui, |ui| {
+                                        ui.checkbox(&mut self.table_settings_first_header, "First row is end of first-page header (endfirsthead)");
+                                        ui.end_row();
+                                        ui.checkbox(&mut self.table_settings_header_row, "First row is end of header on later pages (endhead)");
+                                        ui.end_row();
+                                        ui.checkbox(&mut self.table_settings_footer_row, "Last row is end of footer (endfoot)");
+                                        ui.end_row();
+                                        ui.checkbox(&mut self.table_settings_last_footer, "Last row is end of last-page footer (endlastfoot)");
+                                        ui.end_row();
+                                    });
+                                ui.label(
+                                    RichText::new("Use the inline table controls below a table to mark a specific row as a header/footer boundary.")
+                                        .small()
+                                        .color(self.palette.muted),
+                                );
+                            }
+                        }
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Apply").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Close").clicked() {
                                 actions.push(Action::CloseDialog);
                             }
                         });
@@ -3778,6 +4647,69 @@ impl LatexApp {
                                             let s = path.to_string_lossy().to_string();
                                             self.backend.open_external_path(&s);
                                             self.status = format!("Opened {s} externally");
+                                        }
+                                    }
+                                    if ui
+                                        .button("Convert to PNG")
+                                        .on_hover_text("Decode the image and save a PNG copy for preview and portable export")
+                                        .clicked()
+                                    {
+                                        let name = self.graphics_name.trim().to_string();
+                                        if name.is_empty() {
+                                            self.status = "No image file selected".to_string();
+                                        } else {
+                                            let bytes = self
+                                                .image_assets
+                                                .get(&name)
+                                                .cloned()
+                                                .or_else(|| self.backend.read_asset(&name))
+                                                .or_else(|| {
+                                                    let path = self
+                                                        .path
+                                                        .as_deref()
+                                                        .and_then(std::path::Path::parent)
+                                                        .map(|dir| dir.join(&name))
+                                                        .unwrap_or_else(|| {
+                                                            std::path::PathBuf::from(&name)
+                                                        });
+                                                    self.backend
+                                                        .read_binary_file(&path.to_string_lossy())
+                                                });
+                                            match bytes {
+                                                Some(bytes) => match image::load_from_memory(&bytes) {
+                                                    Ok(img) => {
+                                                        let mut out = std::io::Cursor::new(Vec::new());
+                                                        if img
+                                                            .write_to(&mut out, image::ImageFormat::Png)
+                                                            .is_ok()
+                                                        {
+                                                            let png = out.into_inner();
+                                                            let stem = name
+                                                                .rsplit_once('.')
+                                                                .map(|(s, _)| s)
+                                                                .unwrap_or(&name);
+                                                            let new_name = format!("{stem}.png");
+                                                            self.image_assets
+                                                                .insert(new_name.clone(), png.clone());
+                                                            self.backend.store_asset(&new_name, &png);
+                                                            self.graphics_name = new_name.clone();
+                                                            self.status = format!(
+                                                                "Converted image saved as {new_name}"
+                                                            );
+                                                        } else {
+                                                            self.status = "PNG encoding failed".to_string();
+                                                        }
+                                                    }
+                                                    Err(e) => {
+                                                        self.status =
+                                                            format!("Could not decode image: {e}");
+                                                    }
+                                                },
+                                                None => {
+                                                    self.status =
+                                                        "Image bytes are not available to convert".to_string();
+                                                }
+                                            }
                                         }
                                     }
                                 });
@@ -4016,8 +4948,16 @@ impl LatexApp {
                         });
                     }
                     DialogKind::Label => {
-                        ui.label("Label name:");
-                        ui.text_edit_singleline(&mut self.label_name);
+                        if self.label_target.is_some() {
+                            ui.label("Edit existing label:");
+                        } else {
+                            ui.label("Label name:");
+                        }
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.label_name)
+                                .desired_width(260.0)
+                                .hint_text("sec:intro"),
+                        );
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -4026,6 +4966,65 @@ impl LatexApp {
                                 actions.push(Action::CloseDialog);
                             }
                         });
+                        ui.separator();
+                        ui.label("Labels in this document:");
+                        let labels = self.document_labels();
+                        let mut goto: Option<String> = None;
+                        let mut copy_ref: Option<String> = None;
+                        let mut edit: Option<(String, Vec<usize>, usize)> = None;
+                        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                            if labels.is_empty() {
+                                ui.label(
+                                    RichText::new("No labels yet.")
+                                        .small()
+                                        .color(self.palette.muted),
+                                );
+                            }
+                            for label in &labels {
+                                ui.horizontal(|ui| {
+                                    if ui.selectable_label(self.label_name == *label, label).clicked() {
+                                        self.label_name = label.clone();
+                                    }
+                                    if ui.small_button("Go to").clicked() {
+                                        goto = Some(label.clone());
+                                    }
+                                    if ui.small_button("Copy as Reference").clicked() {
+                                        copy_ref = Some(label.clone());
+                                    }
+                                    if ui.small_button("Edit name").clicked() {
+                                        if let Some(path) = self.find_label_path(label) {
+                                            let idx = self
+                                                .block(&path)
+                                                .and_then(|b| {
+                                                    b.runs.iter().position(|r| matches!(r, Inline::Command(c) if c.kind == "label" && c.unquoted("name").as_deref() == Some(label.as_str())))
+                                                })
+                                                .unwrap_or(0);
+                                            edit = Some((label.clone(), path, idx));
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                        if let Some(label) = goto {
+                            if let Some(path) = self.find_label_path(&label) {
+                                self.selected = Some(path.clone());
+                                self.scroll_to = Some(path);
+                                self.selected_cell = None;
+                                self.dialog = None;
+                                self.status = format!("Jumped to label {label}");
+                            }
+                        }
+                        if let Some(label) = copy_ref {
+                            self.ref_name = label;
+                            self.ref_format = "ref".to_string();
+                            self.ref_filter.clear();
+                            self.label_target = None;
+                            self.dialog = Some(DialogKind::Reference);
+                        }
+                        if let Some((label, path, idx)) = edit {
+                            self.label_name = label;
+                            self.label_target = Some((path, idx));
+                        }
                     }
                     DialogKind::Reference => {
                         ui.label("Reference target:");
@@ -4473,11 +5472,143 @@ impl LatexApp {
                                 .desired_width(f32::INFINITY)
                                 .hint_text("e.g. Graphics"),
                         );
+                        egui::Grid::new("index_advanced_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label("Sort key (as):");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.index_sortkey)
+                                        .desired_width(220.0)
+                                        .hint_text("alternative spelling"),
+                                );
+                                ui.end_row();
+                                ui.label("Subentries (separate with ;):");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.index_subentry)
+                                        .desired_width(260.0),
+                                );
+                                ui.end_row();
+                                ui.label("See:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.index_see)
+                                        .desired_width(220.0),
+                                );
+                                ui.end_row();
+                                ui.label("See also (separate with ;):");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.index_seealso)
+                                        .desired_width(260.0),
+                                );
+                                ui.end_row();
+                                ui.label("Index list name:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.index_name)
+                                        .desired_width(100.0)
+                                        .hint_text("idx"),
+                                );
+                                ui.end_row();
+                                ui.label("Page range:");
+                                egui::ComboBox::from_id_salt("index_range_combo")
+                                    .selected_text(match self.index_range.as_str() {
+                                        "start" => "Start page",
+                                        "end" => "End page",
+                                        _ => "None",
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        for (v, label) in [
+                                            ("none", "None"),
+                                            ("start", "Start page"),
+                                            ("end", "End page"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(self.index_range == v, label)
+                                                .clicked()
+                                            {
+                                                self.index_range = v.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("Page format:");
+                                egui::ComboBox::from_id_salt("index_pagefmt_combo")
+                                    .selected_text(self.index_pageformat.clone())
+                                    .show_ui(ui, |ui| {
+                                        for v in [
+                                            "default", "textbf", "textit", "emph",
+                                        ] {
+                                            if ui
+                                                .selectable_label(
+                                                    self.index_pageformat == v,
+                                                    v,
+                                                )
+                                                .clicked()
+                                            {
+                                                self.index_pageformat = v.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                            });
                         ui.label(
-                            RichText::new("Inserts an index entry and exports \\index{term}.")
+                            RichText::new("Subentries create nested index entries; See/See also use the makeidx command syntax (|see{...}, |seealso{...}).")
                                 .small()
                                 .color(self.palette.muted),
                         );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::IndexPrint { nomenclature } => {
+                        if *nomenclature {
+                            ui.label("Nomenclature list width:");
+                            egui::ComboBox::from_id_salt("nomencl_width_combo")
+                                .selected_text(match self.nomencl_print_width_mode.as_str() {
+                                    "custom" => "Custom width",
+                                    "auto" => "Auto (widest label)",
+                                    _ => "Default",
+                                })
+                                .show_ui(ui, |ui| {
+                                    for (v, label) in [
+                                        ("default", "Default"),
+                                        ("auto", "Auto (widest label)"),
+                                        ("custom", "Custom width"),
+                                    ] {
+                                        if ui
+                                            .selectable_label(
+                                                self.nomencl_print_width_mode == v,
+                                                label,
+                                            )
+                                            .clicked()
+                                        {
+                                            self.nomencl_print_width_mode = v.to_string();
+                                        }
+                                    }
+                                });
+                            if self.nomencl_print_width_mode == "custom" {
+                                ui.horizontal(|ui| {
+                                    ui.label("Width:");
+                                    ui.add(
+                                        egui::TextEdit::singleline(
+                                            &mut self.nomencl_print_width,
+                                        )
+                                        .desired_width(100.0)
+                                        .hint_text("3cm"),
+                                    );
+                                });
+                            }
+                        } else {
+                            ui.label("Index list name (idx = default index):");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.index_print_name)
+                                    .desired_width(140.0),
+                            );
+                        }
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -4500,6 +5631,14 @@ impl LatexApp {
                                 .desired_rows(2)
                                 .desired_width(f32::INFINITY),
                         );
+                        ui.horizontal(|ui| {
+                            ui.label("Sort key (prefix):");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.nomencl_prefix)
+                                    .desired_width(140.0),
+                            );
+                            ui.checkbox(&mut self.nomencl_literal, "Literal symbol (no LaTeX processing)");
+                        });
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -5522,47 +6661,88 @@ impl LatexApp {
                         });
                     }
                     DialogKind::External => {
-                        ui.horizontal(|ui| {
-                            ui.label("Template:");
-                            egui::ComboBox::from_id_salt("external_template_combo")
-                                .selected_text(self.external_template.clone())
-                                .show_ui(ui, |ui| {
-                                    for v in [
-                                        "RasterImage",
-                                        "PDFPages",
-                                        "VectorGraphics",
-                                        "Inkscape",
-                                        "LilyPond",
-                                    ] {
-                                        if ui
-                                            .selectable_label(self.external_template == v, v)
-                                            .clicked()
-                                        {
-                                            self.external_template = v.to_string();
+                        egui::Grid::new("external_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 5.0])
+                            .show(ui, |ui| {
+                                ui.label("Template:");
+                                egui::ComboBox::from_id_salt("external_template_combo")
+                                    .selected_text(self.external_template.clone())
+                                    .show_ui(ui, |ui| {
+                                        for (v, desc) in [
+                                            ("RasterImage", "Raster image (includegraphics)"),
+                                            ("VectorGraphics", "Vector graphics / PDF / SVG"),
+                                            ("PDFPages", "PDF pages (pdfpages)"),
+                                            ("Inkscape", "Inkscape SVG/EPS"),
+                                            ("LilyPond", "LilyPond music"),
+                                            ("Graphviz", "Graphviz DOT"),
+                                            ("Dia", "Dia diagram"),
+                                            ("XFig", "XFig figure"),
+                                            ("Chess", "Chess board"),
+                                            ("FEN", "Chess FEN position"),
+                                            ("Spreadsheet", "Spreadsheet (Calc/Excel)"),
+                                            ("XY-Pic", "XY-Pic diagram"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(
+                                                    self.external_template == v,
+                                                    format!("{v} — {desc}"),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.external_template = v.to_string();
+                                            }
                                         }
+                                    });
+                                ui.end_row();
+                                ui.label("Filename:");
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.external_filename)
+                                            .desired_width(260.0)
+                                            .hint_text("relative to the document"),
+                                    );
+                                    if ui.button("Browse…").clicked() {
+                                        self.backend.request_include_file(ctx);
                                     }
                                 });
-                        });
-                        ui.label("Filename:");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.external_filename)
-                                .desired_width(f32::INFINITY)
-                                .hint_text("relative to the document"),
-                        );
-                        ui.label("Extra LaTeX options:");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.external_extra)
-                                .desired_width(f32::INFINITY)
-                                .hint_text(r"e.g. pages=-, width=0.5\linewidth"),
-                        );
+                                ui.end_row();
+                                ui.label("Extra LaTeX options:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.external_extra)
+                                        .desired_width(300.0)
+                                        .hint_text(r"e.g. pages=-, width=0.5\linewidth"),
+                                );
+                                ui.end_row();
+                                ui.label("Rotation angle:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.external_rotate)
+                                        .desired_width(70.0),
+                                );
+                                ui.end_row();
+                                ui.label("Template options (one key=value or raw line each):");
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut self.external_options)
+                                        .font(egui::FontId::monospace(11.5))
+                                        .desired_rows(4)
+                                        .desired_width(300.0)
+                                        .hint_text("scale=0.8\noptions=foo,bar"),
+                                );
+                                ui.end_row();
+                            });
                         ui.horizontal(|ui| {
-                            ui.label("Rotation angle:");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.external_rotate)
-                                    .desired_width(70.0),
-                            );
-                        });
-                        ui.horizontal(|ui| {
+                            if ui.button("Run Converter").clicked() {
+                                let template = self.external_template.clone();
+                                let filename = self.external_filename.trim().to_string();
+                                if filename.is_empty() {
+                                    self.external_output = "Choose a filename first.".to_string();
+                                } else {
+                                    match self.backend.run_converter(&template, &filename) {
+                                        Ok(out) => self.external_output = out,
+                                        Err(e) => self.external_output = e,
+                                    }
+                                }
+                            }
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
                             }
@@ -5570,6 +6750,14 @@ impl LatexApp {
                                 actions.push(Action::CloseDialog);
                             }
                         });
+                        if !self.external_output.is_empty() {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut self.external_output)
+                                    .font(egui::FontId::monospace(11.0))
+                                    .desired_rows(4)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        }
                     }
                     DialogKind::Symbols => {
                         egui::ScrollArea::horizontal().show(ui, |ui| {
@@ -5661,6 +6849,105 @@ impl LatexApp {
                                 .desired_width(f32::INFINITY)
                                 .hint_text("heading=bibintoc, …"),
                         );
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.button("Discover .bib / .bst Files").clicked() {
+                                let dir = self.path.as_deref().and_then(std::path::Path::parent);
+                                let mut found = self.backend.discover_files(dir, "bib");
+                                found.extend(self.backend.discover_files(dir, "bst"));
+                                self.bib_discovered = found;
+                                if self.bib_discovered.is_empty() {
+                                    self.bib_preview = "No .bib or .bst files found next to the document (or file listing is unavailable in the web build).".to_string();
+                                } else {
+                                    self.bib_preview = format!("Found {} bibliography/style file(s).", self.bib_discovered.len());
+                                }
+                            }
+                            if ui.button("Preview Database").clicked() {
+                                let files: Vec<String> = self
+                                    .bib_files
+                                    .split(',')
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                                    .collect();
+                                let mut preview = String::new();
+                                for f in files {
+                                    let filename = if f.ends_with(".bib") {
+                                        f.clone()
+                                    } else {
+                                        format!("{f}.bib")
+                                    };
+                                    let text = self
+                                        .image_assets
+                                        .get(&filename)
+                                        .map(|b| String::from_utf8_lossy(b).to_string())
+                                        .or_else(|| self.backend.read_asset(&filename).map(|b| String::from_utf8_lossy(&b).to_string()))
+                                        .or_else(|| {
+                                            let path = self
+                                                .path
+                                                .as_deref()
+                                                .and_then(std::path::Path::parent)
+                                                .map(|d| d.join(&filename))
+                                                .unwrap_or_else(|| std::path::PathBuf::from(&filename));
+                                            self.backend.read_text_file(&path.to_string_lossy())
+                                        });
+                                    match text {
+                                        Some(t) => {
+                                            let keys = bib_keys_from_bytes(t.as_bytes());
+                                            preview.push_str(&format!(
+                                                "{filename}: {} entries ({})\n",
+                                                keys.len(),
+                                                keys.join(", ")
+                                            ));
+                                        }
+                                        None => preview.push_str(&format!(
+                                            "{filename}: not readable here\n"
+                                        )),
+                                    }
+                                }
+                                if preview.is_empty() {
+                                    preview = "Enter one or more .bib database names first.".to_string();
+                                }
+                                self.bib_preview = preview;
+                            }
+                        });
+                        if !self.bib_discovered.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                for file in self.bib_discovered.clone() {
+                                    let is_bst = file.to_ascii_lowercase().ends_with(".bst");
+                                    let label = if is_bst {
+                                        format!("Style: {file}")
+                                    } else {
+                                        file.clone()
+                                    };
+                                    if ui.small_button(label).clicked() {
+                                        if is_bst {
+                                            self.bib_style = file.trim_end_matches(".bst").to_string();
+                                        } else {
+                                            let stem = file.trim_end_matches(".bib");
+                                            let existing: Vec<String> = self
+                                                .bib_files
+                                                .split(',')
+                                                .map(|s| s.trim().to_string())
+                                                .filter(|s| !s.is_empty())
+                                                .collect();
+                                            if !existing.contains(&stem.to_string()) {
+                                                let mut parts = existing;
+                                                parts.push(stem.to_string());
+                                                self.bib_files = parts.join(", ");
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        if !self.bib_preview.is_empty() {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut self.bib_preview)
+                                    .font(egui::FontId::monospace(11.0))
+                                    .desired_rows(4)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        }
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -5759,10 +7046,22 @@ impl LatexApp {
                             );
                         });
                         ui.horizontal(|ui| {
-                            ui.label("Arguments:");
-                            ui.add(egui::DragValue::new(&mut self.macro_args).range(0..=9));
+                            ui.label("Required arguments:");
+                            ui.add(egui::DragValue::new(&mut self.macro_args).range(0..=8));
+                            ui.checkbox(&mut self.macro_optional, "Optional argument");
                         });
-                        ui.label("Definition body:");
+                        if self.macro_optional {
+                            ui.horizontal(|ui| {
+                                ui.label("Optional default:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.macro_default)
+                                        .desired_width(160.0)
+                                        .hint_text("default value"),
+                                );
+                            });
+                        }
+                        ui.checkbox(&mut self.macro_greedy, "Last argument is greedy (consumes following tokens)");
+                        ui.label("Definition body (use #1, #2, … for arguments):");
                         ui.add(
                             egui::TextEdit::multiline(&mut self.macro_body)
                                 .font(egui::FontId::monospace(12.0))
@@ -5771,7 +7070,7 @@ impl LatexApp {
                                 .hint_text("#1 + #2"),
                         );
                         ui.label(
-                            RichText::new("Adds a \\newcommand definition to the LaTeX preamble.")
+                            RichText::new("Inserts a LyX-compatible FormulaMacro inset; its definition is emitted to the LaTeX preamble.")
                                 .small()
                                 .color(self.palette.muted),
                         );
@@ -5857,6 +7156,7 @@ impl LatexApp {
                                     {
                                         self.spell_selected = word.clone();
                                         let suggestions = self.backend.spell_suggestions(word);
+                                        self.spell_suggestion_list = suggestions.clone();
                                         self.spell_suggestions = if suggestions.is_empty() {
                                             format!("{word}: no suggestions")
                                         } else {
@@ -5895,6 +7195,29 @@ impl LatexApp {
                                     .size(11.0)
                                     .color(self.palette.muted),
                             );
+                            if !self.spell_suggestion_list.is_empty() {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label("Apply suggestion:");
+                                    for suggestion in self.spell_suggestion_list.clone() {
+                                        if ui.small_button(&suggestion).clicked() {
+                                            actions.push(Action::ReplaceSpellWord {
+                                                from: self.spell_selected.clone(),
+                                                to: suggestion,
+                                            });
+                                        }
+                                    }
+                                    if ui.small_button("Replace All Occurrences").clicked() {
+                                        if let Some(first) =
+                                            self.spell_suggestion_list.first().cloned()
+                                        {
+                                            actions.push(Action::ReplaceSpellWord {
+                                                from: self.spell_selected.clone(),
+                                                to: first,
+                                            });
+                                        }
+                                    }
+                                });
+                            }
                         }
                         if let Some(i) = remove_word {
                             self.spell_words.remove(i);
@@ -6001,36 +7324,152 @@ impl LatexApp {
                         }
                     }
                     DialogKind::Preferences => {
-                        ui.checkbox(&mut self.dark, "Dark theme");
-                        if self.dark {
-                            self.palette = crate::theme::Palette::for_mode(true);
-                        } else {
-                            self.palette = crate::theme::Palette::for_mode(false);
-                        }
-                        ui.add(egui::Slider::new(&mut self.zoom, 50.0..=200.0).suffix("%"));
-                        ui.checkbox(&mut self.show_toolbar_extra, "Show extra toolbar");
-                        ui.checkbox(&mut self.show_toolbar_math, "Show math toolbar");
-                        ui.checkbox(&mut self.split_view, "Split view");
+                        ui.set_min_width(480.0);
                         ui.horizontal(|ui| {
-                            ui.label("Default engine:");
-                            egui::ComboBox::from_id_salt("pref_engine")
-                                .selected_text(self.engine.label())
-                                .show_ui(ui, |ui| {
-                                    for e in [
-                                        Engine::Auto,
-                                        Engine::PdfLatex,
-                                        Engine::XeLatex,
-                                        Engine::LuaLatex,
-                                    ] {
-                                        if ui
-                                            .selectable_label(self.engine == e, e.label())
-                                            .clicked()
-                                        {
-                                            self.engine = e;
+                            for (i, label) in ["Appearance", "Editing", "Converters", "Spelling"].iter().enumerate() {
+                                if ui
+                                    .selectable_label(self.prefs_tab == i as u8, *label)
+                                    .clicked()
+                                {
+                                    self.prefs_tab = i as u8;
+                                }
+                            }
+                        });
+                        ui.separator();
+                        match self.prefs_tab {
+                            0 => {
+                                if ui.checkbox(&mut self.dark, "Dark theme").changed() {
+                                    self.palette = crate::theme::Palette::for_mode(self.dark);
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.label("Interface zoom:");
+                                    ui.add(egui::Slider::new(&mut self.zoom, 50.0..=200.0).suffix("%"));
+                                });
+                                ui.label(
+                                    RichText::new("Themes affect the editor palette; documents themselves keep semantic character and layout information.")
+                                        .small()
+                                        .color(self.palette.muted),
+                                );
+                            }
+                            1 => {
+                                ui.label("Visible toolbars and panes:");
+                                ui.checkbox(&mut self.show_toolbar_extra, "Show extra toolbar");
+                                ui.checkbox(&mut self.show_toolbar_math, "Show math toolbar");
+                                ui.checkbox(&mut self.show_toolbar_table, "Show table toolbar");
+                                ui.checkbox(&mut self.show_toolbar_review, "Show review toolbar");
+                                ui.checkbox(&mut self.show_toolbar_vcs, "Show version control toolbar");
+                                ui.separator();
+                                ui.checkbox(&mut self.split_view, "Split view (side-by-side editors)");
+                                ui.checkbox(&mut self.find_regex, "Use regular expressions by default in Find");
+                                ui.horizontal(|ui| {
+                                    ui.label("Default Find scope:");
+                                    egui::ComboBox::from_id_salt("pref_find_scope")
+                                        .selected_text(match self.find_scope.as_str() {
+                                            "paragraph" => "Current paragraph",
+                                            "selection" => "Selection",
+                                            _ => "Document",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            for (v, label) in [
+                                                ("document", "Document"),
+                                                ("paragraph", "Current paragraph"),
+                                                ("selection", "Selection"),
+                                            ] {
+                                                if ui
+                                                    .selectable_label(self.find_scope == v, label)
+                                                    .clicked()
+                                                {
+                                                    self.find_scope = v.to_string();
+                                                }
+                                            }
+                                        });
+                                });
+                            }
+                            2 => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Default engine:");
+                                    egui::ComboBox::from_id_salt("pref_engine")
+                                        .selected_text(self.engine.label())
+                                        .show_ui(ui, |ui| {
+                                            for e in [
+                                                Engine::Auto,
+                                                Engine::PdfLatex,
+                                                Engine::XeLatex,
+                                                Engine::LuaLatex,
+                                            ] {
+                                                if ui
+                                                    .selectable_label(self.engine == e, e.label())
+                                                    .clicked()
+                                                {
+                                                    self.engine = e;
+                                                }
+                                            }
+                                        });
+                                });
+                                ui.label("Installed tools and versions are shown in Tools > TeX Information.");
+                                if ui.button("Reconfigure (refresh TeX file database)").clicked() {
+                                    actions.push(Action::RunReconfigure);
+                                }
+                                if !self.reconfigure_output.is_empty() {
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut self.reconfigure_output)
+                                            .font(egui::FontId::monospace(11.0))
+                                            .desired_rows(5)
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                }
+                            }
+                            _ => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Spellcheck language code:");
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.spell_language)
+                                            .desired_width(80.0)
+                                            .hint_text("en, it, de"),
+                                    );
+                                });
+                                ui.label("Ignored words:");
+                                let ignored = self.spell_ignored.clone();
+                                ui.horizontal_wrapped(|ui| {
+                                    if ignored.is_empty() {
+                                        ui.label(RichText::new("None").small().color(self.palette.muted));
+                                    }
+                                    for word in ignored {
+                                        if ui.small_button(format!("{word} ×")).clicked() {
+                                            self.spell_ignored.retain(|w| w != &word);
                                         }
                                     }
                                 });
-                        });
+                                ui.label(
+                                    RichText::new("Spellcheck uses aspell on the desktop; the web build has no system dictionary. Ignored words apply to the current session.")
+                                        .small()
+                                        .color(self.palette.muted),
+                                );
+                            }
+                        }
+                        ui.add_space(8.0);
+                        if ui.button("Close").clicked() {
+                            actions.push(Action::CloseDialog);
+                        }
+                    }
+                    DialogKind::Manual(name) => {
+                        ui.label(
+                            RichText::new(crate::manuals::manual(name).lines().next().unwrap_or(""))
+                                .strong(),
+                        );
+                        ui.separator();
+                        egui::ScrollArea::vertical()
+                            .max_height(420.0)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(crate::manuals::manual(&name))
+                                            .font(egui::FontId::monospace(12.0)),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                        ui.add_space(6.0);
                         if ui.button("Close").clicked() {
                             actions.push(Action::CloseDialog);
                         }
@@ -6144,12 +7583,42 @@ impl LatexApp {
                         });
                     }
                     DialogKind::CodeBlock => {
-                        ui.label("Verbatim code:");
+                        ui.label("Block type:");
+                        ui.horizontal(|ui| {
+                            for (value, label) in [
+                                ("Verbatim", "Verbatim box"),
+                                ("LyX-Code", "Code Block"),
+                            ] {
+                                if ui
+                                    .selectable_label(self.code_layout == value, label)
+                                    .clicked()
+                                {
+                                    self.code_layout = value.to_string();
+                                }
+                            }
+                            ui.checkbox(&mut self.code_use_listing, "Syntax highlighting (listings)");
+                        });
+                        if self.code_use_listing {
+                            ui.horizontal(|ui| {
+                                ui.label("Language:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.code_language)
+                                        .desired_width(150.0)
+                                        .hint_text("Python, C++, LaTeX…"),
+                                );
+                            });
+                        }
+                        ui.label("Code:");
                         ui.add(
                             egui::TextEdit::multiline(&mut self.code_text)
                                 .font(egui::FontId::monospace(12.0))
                                 .desired_rows(10)
                                 .desired_width(f32::INFINITY),
+                        );
+                        ui.label(
+                            RichText::new("Verbatim blocks preserve whitespace and export as verbatim environments; syntax-highlighted code exports as a Program Listing inset.")
+                                .small()
+                                .color(self.palette.muted),
                         );
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
@@ -6317,3 +7786,38 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl++ / Ctrl+- / Ctrl+0", "Zoom in / out / reset"),
     ("F11", "Toggle fullscreen"),
 ];
+
+fn tag_attr_public(tag: &str, key: &str) -> Option<String> {
+    let needle = format!("{key}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let end = tag[start..].find('"')?;
+    Some(tag[start..start + end].to_string())
+}
+
+fn extract_math_label(source: &str) -> String {
+    let Some(start) = source.find("\\label{") else {
+        return String::new();
+    };
+    let rest = &source[start + "\\label{".len()..];
+    match rest.find('}') {
+        Some(end) => rest[..end].trim().to_string(),
+        None => String::new(),
+    }
+}
+
+fn apply_math_label(inner: &str, label: &str) -> String {
+    let mut out = inner.to_string();
+    while let Some(start) = out.find("\\label{") {
+        if let Some(rel_end) = out[start..].find('}') {
+            out.replace_range(start..start + rel_end + 1, "");
+        } else {
+            break;
+        }
+    }
+    let trimmed = out.trim().to_string();
+    if label.trim().is_empty() {
+        trimmed
+    } else {
+        format!("{trimmed} \\label{{{}}}", label.trim())
+    }
+}

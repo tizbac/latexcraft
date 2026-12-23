@@ -104,6 +104,22 @@ fn nested_run_at(block: &Block, text: &str, char_index: usize) -> Option<usize> 
     None
 }
 
+fn run_index_at_char(block: &Block, text: &str, char_index: usize) -> Option<usize> {
+    let byte = char_to_byte(text, char_index);
+    let mut pos = 0usize;
+    for (i, run) in block.runs.iter().enumerate() {
+        let len = ui_run_len(run);
+        if byte >= pos && byte < pos + len {
+            return Some(i);
+        }
+        if len == 0 && byte == pos && is_hard(run) {
+            return Some(i);
+        }
+        pos += len;
+    }
+    block.runs.len().checked_sub(1)
+}
+
 fn block_paths(
     blocks: &[Block],
     prefix: &mut Vec<usize>,
@@ -967,6 +983,11 @@ impl LatexApp {
                                 let mut merge_down_cell = false;
                                 let mut split_cell = false;
                                 let mut set_width = false;
+                                let mut varwidth_toggle = false;
+                                let mut toggle_row_endhead = false;
+                                let mut toggle_row_endfirsthead = false;
+                                let mut toggle_row_endfoot = false;
+                                let mut toggle_row_endlastfoot = false;
                                 let mut delete_table = false;
                                 let selected_here = self.selected_cell;
                                 let palette = self.palette.clone();
@@ -1469,6 +1490,43 @@ impl LatexApp {
                                                 if ui.small_button("Merge down").clicked() { merge_down_cell = true; }
                                                 if ui.small_button("Split").clicked() { split_cell = true; }
                                             });
+                                            ui.horizontal_wrapped(|ui| {
+                                                if ui
+                                                    .selectable_label(table.column_is_varwidth(ctrl_col), "Variable width")
+                                                    .on_hover_text("Use an X tabularx column that stretches to the text width")
+                                                    .clicked()
+                                                {
+                                                    varwidth_toggle = true;
+                                                }
+                                                if ui
+                                                    .selectable_label(table.row_has_attr(ctrl_row, "endhead"), "Header row")
+                                                    .on_hover_text("Mark this row as the end of the repeated longtable header")
+                                                    .clicked()
+                                                {
+                                                    toggle_row_endhead = true;
+                                                }
+                                                if ui
+                                                    .selectable_label(table.row_has_attr(ctrl_row, "endfirsthead"), "First-page header")
+                                                    .clicked()
+                                                {
+                                                    toggle_row_endfirsthead = true;
+                                                }
+                                                if ui
+                                                    .selectable_label(table.row_has_attr(ctrl_row, "endfoot"), "Footer row")
+                                                    .clicked()
+                                                {
+                                                    toggle_row_endfoot = true;
+                                                }
+                                                if ui
+                                                    .selectable_label(table.row_has_attr(ctrl_row, "endlastfoot"), "Last-page footer")
+                                                    .clicked()
+                                                {
+                                                    toggle_row_endlastfoot = true;
+                                                }
+                                                if ui.small_button("Table Settings…").clicked() {
+                                                    actions.push(Action::OpenDialog(crate::DialogKind::TableSettings));
+                                                }
+                                            });
                                             ui.horizontal(|ui| {
                                                 ui.label("Column width:");
                                                 ui.add(
@@ -1538,6 +1596,11 @@ impl LatexApp {
                                     || merge_down_cell
                                     || split_cell
                                     || set_width
+                                    || varwidth_toggle
+                                    || toggle_row_endhead
+                                    || toggle_row_endfirsthead
+                                    || toggle_row_endfoot
+                                    || toggle_row_endlastfoot
                                 {
                                     if !(table_focus && self.focus_prev.as_ref() == Some(&path)) {
                                         self.push_undo();
@@ -1717,6 +1780,26 @@ impl LatexApp {
                                         let width = self.table_col_width.trim().to_string();
                                         table.set_column_width(target_col, &width);
                                     }
+                                    if varwidth_toggle {
+                                        let next = !table.column_is_varwidth(target_col);
+                                        table.set_column_varwidth(target_col, next);
+                                    }
+                                    if toggle_row_endhead {
+                                        let next = !table.row_has_attr(target_row, "endhead");
+                                        table.set_row_attr(target_row, "endhead", next);
+                                    }
+                                    if toggle_row_endfirsthead {
+                                        let next = !table.row_has_attr(target_row, "endfirsthead");
+                                        table.set_row_attr(target_row, "endfirsthead", next);
+                                    }
+                                    if toggle_row_endfoot {
+                                        let next = !table.row_has_attr(target_row, "endfoot");
+                                        table.set_row_attr(target_row, "endfoot", next);
+                                    }
+                                    if toggle_row_endlastfoot {
+                                        let next = !table.row_has_attr(target_row, "endlastfoot");
+                                        table.set_row_attr(target_row, "endlastfoot", next);
+                                    }
                                     table.sync_tags();
                                     table_changed = true;
                                 }
@@ -1829,17 +1912,118 @@ impl LatexApp {
                                         Inline::Nested(n) => Some((i, n.kind.clone())),
                                         _ => None,
                                     });
+                                let cursor_char = output
+                                    .cursor_range
+                                    .map(|r| r.primary.index.0)
+                                    .unwrap_or(0);
+                                let context_run = run_index_at_char(&block, &text, cursor_char)
+                                    .or_else(|| nested_in_block.as_ref().map(|(i, _)| *i));
+                                let context_info = context_run.and_then(|idx| {
+                                    block.runs.get(idx).map(|run| (idx, run.clone()))
+                                });
                                 resp.context_menu(|ui| {
-                                    if let Some((index, kind)) = &nested_in_block {
-                                        if ui.button(format!("Edit Inset: {kind}…")).clicked() {
-                                            actions.push(Action::OpenNestedEditor {
-                                                path: path.clone(),
-                                                cell: None,
-                                                index: *index,
-                                            });
-                                            ui.close();
+                                    match &context_info {
+                                        Some((index, Inline::Nested(n))) => {
+                                            if ui
+                                                .button(format!("Edit Inset: {}…", n.kind))
+                                                .clicked()
+                                            {
+                                                actions.push(Action::OpenNestedEditor {
+                                                    path: path.clone(),
+                                                    cell: None,
+                                                    index: *index,
+                                                });
+                                                ui.close();
+                                            }
+                                            if ui.button("Delete Inset").clicked() {
+                                                actions.push(Action::DeleteInline {
+                                                    path: path.clone(),
+                                                    cell: None,
+                                                    index: *index,
+                                                });
+                                                ui.close();
+                                            }
+                                            ui.separator();
                                         }
-                                        ui.separator();
+                                        Some((index, Inline::Formula { .. })) => {
+                                            if ui.button("Edit Formula…").clicked() {
+                                                actions.push(Action::EditInlineFormula {
+                                                    path: path.clone(),
+                                                    cell: None,
+                                                    index: *index,
+                                                });
+                                                ui.close();
+                                            }
+                                            if ui.button("Delete Formula").clicked() {
+                                                actions.push(Action::DeleteInline {
+                                                    path: path.clone(),
+                                                    cell: None,
+                                                    index: *index,
+                                                });
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                        }
+                                        Some((index, Inline::Graphics(_))) => {
+                                            if ui.button("Edit Graphics…").clicked() {
+                                                actions.push(Action::EditGraphics {
+                                                    path: path.clone(),
+                                                    cell: None,
+                                                    index: *index,
+                                                });
+                                                ui.close();
+                                            }
+                                            if ui.button("Delete Graphic").clicked() {
+                                                actions.push(Action::DeleteInline {
+                                                    path: path.clone(),
+                                                    cell: None,
+                                                    index: *index,
+                                                });
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                        }
+                                        Some((index, Inline::Command(cmd))) => {
+                                            let label = match cmd.kind.as_str() {
+                                                "citation" => "Citation",
+                                                "ref" => "Cross-Reference",
+                                                "label" => "Label",
+                                                "nomenclature" => "Nomenclature Entry",
+                                                "include" | "input" => "Include File",
+                                                "counter" => "Counter",
+                                                "info" => "Info Field",
+                                                "index_print" => "List of Index Entries",
+                                                "nomencl_print" => "List of Nomenclatures",
+                                                _ => "Command Inset",
+                                            };
+                                            if ui.button(format!("Edit {label}…")).clicked() {
+                                                actions.push(Action::EditCommandInset {
+                                                    path: path.clone(),
+                                                    cell: None,
+                                                    index: *index,
+                                                });
+                                                ui.close();
+                                            }
+                                            if ui.button("Delete Inset").clicked() {
+                                                actions.push(Action::DeleteInline {
+                                                    path: path.clone(),
+                                                    cell: None,
+                                                    index: *index,
+                                                });
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                        }
+                                        Some((_, Inline::Tabular { .. })) => {
+                                            if ui.button("Table Settings…").clicked() {
+                                                actions.push(Action::OpenDialog(
+                                                    crate::DialogKind::TableSettings,
+                                                ));
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                        }
+                                        _ => {}
                                     }
                                     if ui.button("Paragraph Settings…").clicked() {
                                         actions.push(Action::OpenDialog(

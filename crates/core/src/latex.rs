@@ -160,6 +160,14 @@ struct Exporter {
     branches: Vec<(String, bool)>,
     non_tex_fonts: bool,
     preamble_text: Option<String>,
+    input_encoding: String,
+    font_encoding: String,
+    font_options: String,
+    font_sf_scale: String,
+    _font_tt_scale: String,
+    language_package: String,
+    package_modes: std::collections::BTreeMap<String, u8>,
+    macro_defs: Vec<String>,
 }
 
 impl Exporter {
@@ -319,7 +327,55 @@ impl Exporter {
             },
             non_tex_fonts: doc.header.use_non_tex_fonts(),
             preamble_text: doc.header.preamble(),
+            input_encoding: doc
+                .header
+                .get("inputencoding")
+                .map(|v| v.trim().trim_matches('"').to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "utf8".to_string()),
+            font_encoding: doc
+                .header
+                .get("fontencoding")
+                .map(|v| v.trim().trim_matches('"').to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "auto".to_string()),
+            font_options: doc
+                .header
+                .get("font_options")
+                .map(|v| v.trim().trim_matches('"').to_string())
+                .unwrap_or_default(),
+            font_sf_scale: doc
+                .header
+                .get("font_sf_scale")
+                .unwrap_or_else(|| "100 100".to_string()),
+            _font_tt_scale: doc
+                .header
+                .get("font_tt_scale")
+                .unwrap_or_else(|| "100 100".to_string()),
+            language_package: doc
+                .header
+                .get("language_package")
+                .map(|v| v.trim().trim_matches('"').to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "default".to_string()),
+            package_modes: doc
+                .header
+                .lines
+                .iter()
+                .filter_map(|line| {
+                    let rest = line.trim().strip_prefix("\\use_package ")?;
+                    let mut parts = rest.split_whitespace();
+                    let name = parts.next()?.to_string();
+                    let mode = parts.next().and_then(|v| v.parse::<u8>().ok()).unwrap_or(1);
+                    Some((name, mode))
+                })
+                .collect(),
+            macro_defs: Vec::new(),
         }
+    }
+
+    fn package_mode(&self, name: &str) -> u8 {
+        self.package_modes.get(name).copied().unwrap_or(1)
     }
 
     fn run(&mut self, doc: &Document) {
@@ -943,6 +999,7 @@ impl Exporter {
                 let mut filename = String::new();
                 let mut extra = String::new();
                 let mut rotate = String::new();
+                let mut extra_options: Vec<String> = Vec::new();
                 for line in n.opts.iter().chain(n.raw_body.iter()) {
                     let t = line.trim();
                     if let Some(v) = t.strip_prefix("template ") {
@@ -955,6 +1012,11 @@ impl Exporter {
                             extra = rest.trim().trim_matches('"').to_string();
                         } else {
                             extra = rest.trim_matches('"').to_string();
+                        }
+                    } else if let Some(v) = t.strip_prefix("option ") {
+                        let opt = v.trim().trim_matches('"').to_string();
+                        if !opt.is_empty() {
+                            extra_options.push(opt);
                         }
                     } else if let Some(v) = t.strip_prefix("rotateAngle ") {
                         rotate = v.trim().to_string();
@@ -980,6 +1042,23 @@ impl Exporter {
                     if !extra.trim().is_empty() {
                         opts.push(extra.trim().to_string());
                     }
+                    for opt in &extra_options {
+                        if let Some((k, v)) = opt.split_once('=') {
+                            match k.trim() {
+                                "scale" => {
+                                    if let Ok(s) = v.trim().parse::<f32>() {
+                                        opts.push(format!("scale={s}"));
+                                    }
+                                }
+                                "width" | "height" => {
+                                    opts.push(format!("{}={}", k.trim(), v.trim()));
+                                }
+                                _ => opts.push(opt.clone()),
+                            }
+                        } else {
+                            opts.push(opt.clone());
+                        }
+                    }
                     if !rotate.is_empty() && rotate != "0" {
                         opts.push(format!("angle={rotate}"));
                     }
@@ -989,6 +1068,20 @@ impl Exporter {
                         format!("\\includegraphics[{}]{{{filename}}}", opts.join(","))
                     }
                 }
+            }
+            "FormulaMacro" => {
+                let def = n
+                    .raw_body
+                    .iter()
+                    .chain(n.opts.iter())
+                    .map(|l| l.trim())
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if !def.is_empty() {
+                    self.macro_defs.push(def.clone());
+                }
+                String::new()
             }
             "Phantom" => {
                 let text = self.nested_inline_text(&n.blocks);
@@ -1109,12 +1202,14 @@ impl Exporter {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         let cols = table.cols();
+        let has_varwidth = (0..cols).any(|c| table.column_is_varwidth(c));
         let mut spec = String::new();
         for c in 0..cols {
             let col = table.columns.get(c).map(String::as_str).unwrap_or("");
             let align = tag_value(col, "alignment").unwrap_or_else(|| "center".to_string());
             let valign = tag_value(col, "valignment").unwrap_or_else(|| "top".to_string());
             let width = tag_value(col, "width").unwrap_or_default();
+            let varwidth = table.column_is_varwidth(c);
             let left_border = table
                 .rows
                 .first()
@@ -1125,7 +1220,15 @@ impl Exporter {
             if left_border && !booktabs {
                 spec.push('|');
             }
-            if !matches!(width.as_str(), "" | "0pt" | "0bp" | "0cm" | "0in") {
+            if varwidth {
+                let prefix = match align.as_str() {
+                    "left" | "block" => ">{\\raggedright\\arraybackslash}",
+                    "right" | "decimal" => ">{\\raggedleft\\arraybackslash}",
+                    "center" => ">{\\centering\\arraybackslash}",
+                    _ => "",
+                };
+                spec.push_str(&format!("{prefix}X"));
+            } else if !matches!(width.as_str(), "" | "0pt" | "0bp" | "0cm" | "0in") {
                 let prefix = match align.as_str() {
                     "left" | "block" => ">{\\raggedright\\arraybackslash}",
                     "right" | "decimal" => ">{\\raggedleft\\arraybackslash}",
@@ -1169,13 +1272,27 @@ impl Exporter {
         if booktabs {
             self.uses.insert("booktabs");
         }
-        let env = if longtable {
+        let table_width = tag_value(&table.features, "tabularwidth")
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| crate::model::lyx_length_to_tex(&v))
+            .unwrap_or_else(|| "\\linewidth".to_string());
+        let env = if longtable && has_varwidth {
+            self.uses.insert("xltabular");
+            "xltabular"
+        } else if longtable {
             self.uses.insert("longtable");
             "longtable"
+        } else if has_varwidth {
+            self.uses.insert("tabularx");
+            "tabularx"
         } else {
             "tabular"
         };
-        let mut out = format!("\\begin{{{env}}}{{{spec}}}\n");
+        let mut out = if matches!(env, "tabularx" | "xltabular") {
+            format!("\\begin{{{env}}}{{{table_width}}}{{{spec}}}\n")
+        } else {
+            format!("\\begin{{{env}}}{{{spec}}}\n")
+        };
         let rows = table.rows.len();
         for (ri, row) in table.rows.iter().enumerate() {
             if booktabs {
@@ -1272,6 +1389,16 @@ impl Exporter {
             }
             out.push_str(&cells.join(" & "));
             out.push_str(" \\\\\n");
+            for (attr, marker) in [
+                ("endfirsthead", "\\endfirsthead\n"),
+                ("endhead", "\\endhead\n"),
+                ("endfoot", "\\endfoot\n"),
+                ("endlastfoot", "\\endlastfoot\n"),
+            ] {
+                if table.row_has_attr(ri, attr) {
+                    out.push_str(marker);
+                }
+            }
         }
         if booktabs {
             out.push_str("\\bottomrule\n");
@@ -1326,19 +1453,8 @@ impl Exporter {
             if self.orientation == "landscape" {
                 geom_opts.push("landscape".to_string());
             }
-            match self.paper_size.as_str() {
-                "a4" => geom_opts.push("a4paper".to_string()),
-                "letter" => geom_opts.push("letterpaper".to_string()),
-                "a5" => geom_opts.push("a5paper".to_string()),
-                "b5" => geom_opts.push("b5paper".to_string()),
-                "a3" => geom_opts.push("a3paper".to_string()),
-                "a0" => geom_opts.push("a0paper".to_string()),
-                "a1" => geom_opts.push("a1paper".to_string()),
-                "a2" => geom_opts.push("a2paper".to_string()),
-                "a6" => geom_opts.push("a6paper".to_string()),
-                "legal" => geom_opts.push("legalpaper".to_string()),
-                "executive" => geom_opts.push("executivepaper".to_string()),
-                _ => {}
+            if let Some(opt) = paper_option_name(&self.paper_size) {
+                geom_opts.push(opt.to_string());
             }
             if let Some(w) = &self.paper_width {
                 geom_opts.push(format!("paperwidth={}", w.trim()));
@@ -1399,12 +1515,68 @@ impl Exporter {
             out.push_str("\\usepackage{setspace}\n");
         }
         if self.non_tex_fonts {
-            out.push_str("\\usepackage{fontspec}\n");
+            if self.font_options.trim().is_empty() {
+                out.push_str("\\usepackage{fontspec}\n");
+            } else {
+                out.push_str(&format!(
+                    "\\usepackage[{}]{{fontspec}}\n",
+                    self.font_options.trim()
+                ));
+            }
+            if let Ok(scale) = self
+                .font_sf_scale
+                .split_whitespace()
+                .next()
+                .unwrap_or("100")
+                .parse::<f32>()
+                && (scale - 100.0).abs() > 0.01
+            {
+                out.push_str(&format!(
+                    "\\defaultfontfeatures{{Scale={}}}\n",
+                    scale / 100.0
+                ));
+            }
         } else {
-            out.push_str("\\usepackage[T1]{fontenc}\n");
-            out.push_str("\\usepackage[utf8]{inputenc}\n");
+            let fenc = if matches!(self.font_encoding.trim(), "" | "auto") {
+                "T1"
+            } else {
+                self.font_encoding.trim()
+            };
+            out.push_str(&format!("\\usepackage[{fenc}]{{fontenc}}\n"));
+            let ienc = if self.input_encoding.trim().is_empty() {
+                "utf8"
+            } else {
+                self.input_encoding.trim()
+            };
+            if ienc != "utf8" || fenc != "T1" {
+                out.push_str(&format!("\\usepackage[{ienc}]{{inputenc}}\n"));
+            }
         }
-        out.push_str("\\usepackage{amsmath,amssymb}\n");
+        let math_mode = self.package_mode("amsmath");
+        if math_mode != 0 {
+            let sym_mode = self.package_mode("amssymb");
+            if sym_mode == 0 {
+                out.push_str("\\usepackage{amsmath}\n");
+            } else {
+                out.push_str("\\usepackage{amsmath,amssymb}\n");
+            }
+        } else if self.package_mode("amssymb") != 0 {
+            out.push_str("\\usepackage{amssymb}\n");
+        }
+        for (pkg, _) in [
+            ("cancel", "cancel"),
+            ("esint", "esint"),
+            ("mathdots", "mathdots"),
+            ("mathtools", "mathtools"),
+            ("mhchem", "mhchem"),
+            ("stackrel", "stackrel"),
+            ("stmaryrd", "stmaryrd"),
+            ("undertilde", "undertilde"),
+        ] {
+            if self.package_mode(pkg) == 2 {
+                out.push_str(&format!("\\usepackage{{{pkg}}}\n"));
+            }
+        }
         if self.uses.contains("graphics") || self.body.contains("\\includegraphics") {
             out.push_str("\\usepackage{graphicx}\n");
         }
@@ -1445,6 +1617,12 @@ impl Exporter {
         if self.uses.contains("longtable") {
             out.push_str("\\usepackage{longtable}\n");
         }
+        if self.uses.contains("tabularx") {
+            out.push_str("\\usepackage{tabularx}\n");
+        }
+        if self.uses.contains("xltabular") {
+            out.push_str("\\usepackage{xltabular}\n");
+        }
         if self.uses.contains("fancybox") {
             out.push_str("\\usepackage{fancybox}\n");
         }
@@ -1472,11 +1650,32 @@ impl Exporter {
             out.push_str("\\usepackage{varioref}\n");
         }
         out.push_str("\\usepackage{hyperref}\n");
-        if let Some(lang) = self.babel_language_real() {
-            out.push_str(&format!("\\usepackage[{lang}]{{babel}}\n"));
+        match self.language_package.trim() {
+            "none" | "off" => {}
+            "polyglossia" => {
+                let lang = self.lang.trim();
+                out.push_str("\\usepackage{polyglossia}\n");
+                if !lang.is_empty() && lang != "english" {
+                    out.push_str(&format!("\\setdefaultlanguage{{{lang}}}\n"));
+                } else {
+                    out.push_str("\\setdefaultlanguage{english}\n");
+                }
+            }
+            _ => {
+                if let Some(lang) = self.babel_language_real() {
+                    out.push_str(&format!("\\usepackage[{lang}]{{babel}}\n"));
+                }
+            }
         }
         out.push_str("\\providecommand{\\LyX}{LyX}\n");
         out.push_str("\\providecommand{\\lyxarrow}{\\ensuremath{\\triangleright}}\n");
+        out.push_str("\\providecommand{\\LyXZeroWidthSpace}{\\hspace{0pt}}\n");
+        for def in &self.macro_defs {
+            out.push_str(def);
+            if !def.ends_with('\n') {
+                out.push('\n');
+            }
+        }
         out.push_str("\\providecommand{\\tabularnewline}{\\\\}\n");
         match self.cite_engine.trim() {
             "natbib" => {
@@ -1610,12 +1809,8 @@ impl Exporter {
             || self.paper_width.is_some()
             || self.paper_height.is_some();
         if !has_geometry {
-            match self.paper_size.as_str() {
-                "a4" => opts.push("a4paper".to_string()),
-                "letter" => opts.push("letterpaper".to_string()),
-                "a5" => opts.push("a5paper".to_string()),
-                "b5" => opts.push("b5paper".to_string()),
-                _ => {}
+            if let Some(opt) = paper_option_name(&self.paper_size) {
+                opts.push(opt.to_string());
             }
             if self.orientation == "landscape" {
                 opts.push("landscape".to_string());
@@ -1668,6 +1863,44 @@ impl Exporter {
         ];
         KNOWN.contains(&lang).then(|| lang.to_string())
     }
+}
+
+fn paper_option_name(size: &str) -> Option<&'static str> {
+    Some(match size.trim() {
+        "a0" => "a0paper",
+        "a1" => "a1paper",
+        "a2" => "a2paper",
+        "a3" => "a3paper",
+        "a4" => "a4paper",
+        "a5" => "a5paper",
+        "a6" => "a6paper",
+        "b0" => "b0paper",
+        "b1" => "b1paper",
+        "b2" => "b2paper",
+        "b3" => "b3paper",
+        "b4" => "b4paper",
+        "b5" => "b5paper",
+        "b6" => "b6paper",
+        "c0" => "c0paper",
+        "c1" => "c1paper",
+        "c2" => "c2paper",
+        "c3" => "c3paper",
+        "c4" => "c4paper",
+        "c5" => "c5paper",
+        "c6" => "c6paper",
+        "b0j" | "jisb0" => "b0j",
+        "b1j" | "jisb1" => "b1j",
+        "b2j" | "jisb2" => "b2j",
+        "b3j" | "jisb3" => "b3j",
+        "b4j" | "jisb4" => "b4j",
+        "b5j" | "jisb5" => "b5j",
+        "b6j" | "jisb6" => "b6j",
+        "letter" => "letterpaper",
+        "legal" => "legalpaper",
+        "executive" => "executivepaper",
+        "custom" | "default" => return None,
+        _ => return None,
+    })
 }
 
 fn list_env(layout: &str) -> &'static str {
@@ -1761,11 +1994,11 @@ fn special_char_tex(name: &str, ex: &mut Exporter) -> String {
         "LaTeX2e" => "\\LaTeX2e{}".to_string(),
         "menuseparator" => "\\lyxarrow{}".to_string(),
         "ldots" => "\\ldots{}".to_string(),
-        "endofsentence" => ".".to_string(),
-        "softhyphen" => "\\-".to_string(),
+        "endofsentence" => "\\@.".to_string(),
+        "softhyphen" | "hyphenation" => "\\-".to_string(),
         "breakableslash" => "\\slash{}".to_string(),
-        "allowbreak" => "\\allowbreak{}".to_string(),
-        "ligaturebreak" => "\\|".to_string(),
+        "allowbreak" => "\\LyXZeroWidthSpace{}".to_string(),
+        "ligaturebreak" => "\\textcompwordmark{}".to_string(),
         "nobreakdash" => "\\mbox{-}".to_string(),
         _ => {
             let _ = ex;
@@ -2358,7 +2591,10 @@ fn ert_tex(blocks: &[Block]) -> String {
 
 /// Import a `.tex` file into the LyX-compatible document model.
 pub fn import_tex(bytes: &[u8]) -> Result<Document, String> {
-    let word = craft_latex::import(bytes);
+    let source = String::from_utf8_lossy(bytes);
+    let expanded = crate::texmacros::expand_tex_macros(&source);
+    let word = craft_latex::import(expanded.as_bytes());
+
     let flow = craft_flow::from_doc_with(
         &word,
         craft_flow::FlowOpts {

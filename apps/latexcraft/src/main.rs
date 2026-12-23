@@ -142,6 +142,10 @@ impl Platform for NativePlatform {
             SaveFormat::Tex => ("LaTeX source", &["tex"]),
             SaveFormat::Zip => ("LaTeX project archive", &["zip"]),
             SaveFormat::Pdf => ("PDF document", &["pdf"]),
+            SaveFormat::Text => ("Plain text", &["txt"]),
+            SaveFormat::Html => ("HTML document", &["html", "xhtml"]),
+            SaveFormat::Docbook => ("DocBook XML", &["xml"]),
+            SaveFormat::Dvi => ("DVI document", &["dvi"]),
         };
         let picked = rfd::FileDialog::new()
             .add_filter(name, exts)
@@ -172,6 +176,149 @@ impl Platform for NativePlatform {
             passes: None,
         };
         latexcraft_core::compile_document(doc, &options).map_err(|e| e.to_string())
+    }
+
+    fn discover_files(&self, dir: Option<&Path>, extension: &str) -> Vec<String> {
+        let base = dir
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let mut files: Vec<String> = std::fs::read_dir(&base)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let p = e.path();
+                if p.extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| x.eq_ignore_ascii_case(extension.trim_start_matches('.')))
+                {
+                    p.file_name().map(|n| n.to_string_lossy().to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn reconfigure(&mut self) -> Result<String, String> {
+        use std::process::Command;
+        for program in ["mktexlsr", "texhash"] {
+            if let Ok(output) = Command::new(program).output() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if output.status.success() {
+                    return Ok(format!("{program}:\n{stdout}{stderr}"));
+                }
+                return Err(format!("{program} failed: {stderr}{stdout}"));
+            }
+        }
+        Err("Neither mktexlsr nor texhash is installed. Install a TeX distribution to refresh its file database.".to_string())
+    }
+
+    fn run_converter(&mut self, template: &str, filename: &str) -> Result<String, String> {
+        use std::process::Command;
+        let path = Path::new(filename);
+        let parent = path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("output");
+        let output = parent.join(format!("{stem}.pdf"));
+        let (program, args): (&str, Vec<String>) = match template {
+            "Inkscape" => (
+                "inkscape",
+                vec![
+                    filename.to_string(),
+                    "--export-type=pdf".to_string(),
+                    format!("--export-filename={}", output.display()),
+                ],
+            ),
+            "LilyPond" => (
+                "lilypond",
+                vec![
+                    "--pdf".to_string(),
+                    format!("-o={}", parent.join(stem).display()),
+                    filename.to_string(),
+                ],
+            ),
+            "Dia" => (
+                "dia",
+                vec![
+                    "--export".to_string(),
+                    output.to_string_lossy().to_string(),
+                    "--filter=pdf".to_string(),
+                    filename.to_string(),
+                ],
+            ),
+            "XFig" => (
+                "fig2dev",
+                vec![
+                    "-L".to_string(),
+                    "pdf".to_string(),
+                    filename.to_string(),
+                    output.to_string_lossy().to_string(),
+                ],
+            ),
+            "Graphviz" => (
+                "dot",
+                vec![
+                    "-Tpdf".to_string(),
+                    filename.to_string(),
+                    "-o".to_string(),
+                    output.to_string_lossy().to_string(),
+                ],
+            ),
+            "Spreadsheet" => (
+                "ssconvert",
+                vec![filename.to_string(), output.to_string_lossy().to_string()],
+            ),
+            "RasterImage" | "VectorGraphics" | "PDFPages" | "SVG" => {
+                return Ok(format!(
+                    "{filename} is used directly by LaTeX; no conversion needed."
+                ));
+            }
+            other => {
+                return Err(format!(
+                    "No built-in converter is configured for template {other}. Convert {filename} to PDF manually and insert the result."
+                ));
+            }
+        };
+        match Command::new(program)
+            .args(&args)
+            .current_dir(&parent)
+            .output()
+        {
+            Ok(out) if out.status.success() => Ok(format!(
+                "Converted {filename} to {} using {program}.",
+                output.display()
+            )),
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                Err(format!("{program} failed: {stderr}{stdout}"))
+            }
+            Err(e) => Err(format!(
+                "Could not run {program}: {e}. Install the converter or set the file to an already converted format."
+            )),
+        }
+    }
+
+    fn compile_dvi(
+        &mut self,
+        doc: &Document,
+        source_dir: Option<&Path>,
+    ) -> Result<Vec<u8>, String> {
+        let options = CompileOptions {
+            engine: Engine::Auto,
+            source_dir: source_dir.map(Path::to_path_buf),
+            passes: None,
+        };
+        latexcraft_core::compile_dvi(doc, &options).map_err(|e| e.to_string())
     }
 
     fn view_pdf(&mut self, pdf: &[u8], name: &str) {
@@ -206,6 +353,10 @@ impl Platform for NativePlatform {
             c
         };
         let _ = cmd.spawn();
+    }
+
+    fn read_binary_file(&self, path: &str) -> Option<Vec<u8>> {
+        std::fs::read(path).ok()
     }
 
     fn spellcheck(&mut self, text: &str) -> Result<Vec<String>, String> {

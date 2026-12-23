@@ -561,6 +561,7 @@ fn parse_table(lines: &[String]) -> Table {
     let mut features = String::new();
     let mut columns = Vec::new();
     let mut rows: Vec<Vec<TableCell>> = Vec::new();
+    let mut row_tags: Vec<String> = Vec::new();
     let mut i = 0usize;
     while i < lines.len() {
         let t = lines[i].trim();
@@ -574,6 +575,7 @@ fn parse_table(lines: &[String]) -> Table {
             columns.push(t.to_string());
             i += 1;
         } else if t.starts_with("<row") {
+            row_tags.push(t.to_string());
             i += 1;
             let mut row = Vec::new();
             while i < lines.len() {
@@ -615,11 +617,15 @@ fn parse_table(lines: &[String]) -> Table {
     if rows.is_empty() {
         rows.push(Vec::new());
     }
+    if row_tags.len() < rows.len() {
+        row_tags.resize(rows.len(), "<row>".to_string());
+    }
     Table {
         open_tag,
         features,
         columns,
         rows,
+        row_tags,
     }
 }
 
@@ -939,8 +945,15 @@ fn write_table(table: &Table, out: &mut String) {
         out.push_str(c);
         out.push('\n');
     }
-    for row in &table.rows {
-        out.push_str("<row>\n");
+    for (ri, row) in table.rows.iter().enumerate() {
+        let row_tag = table
+            .row_tags
+            .get(ri)
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+            .unwrap_or("<row>");
+        out.push_str(row_tag);
+        out.push('\n');
         for cell in row {
             out.push_str(&cell.open_tag);
             out.push('\n');

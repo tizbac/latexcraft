@@ -593,6 +593,9 @@ impl LatexApp {
         if matches!(self.dialog, Some(crate::DialogKind::Include)) {
             self.include_name = name.clone();
         }
+        if matches!(self.dialog, Some(crate::DialogKind::External)) {
+            self.external_filename = name.clone();
+        }
         self.status = format!("Selected include file {name}");
     }
 
