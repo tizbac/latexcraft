@@ -977,45 +977,192 @@ impl Exporter {
     fn table(&mut self, table: &Table) -> String {
         self.uses.insert("multirow");
         self.uses.insert("array");
+        let booktabs = table.is_booktabs();
+        let longtable = table.is_longtable();
+        let rotate: i32 = tag_value(&table.features, "rotate")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
         let cols = table.cols();
         let mut spec = String::new();
-        for i in 0..cols {
-            let col = table.columns.get(i).map(String::as_str).unwrap_or("");
-            let align = attr_value(col, "alignment").unwrap_or_else(|| "center".to_string());
-            match align.as_str() {
-                "left" => spec.push('l'),
-                "right" => spec.push('r'),
-                "decimal" => spec.push_str("r@{.}l"),
-                "block" | "center" => spec.push('c'),
-                _ => spec.push('l'),
+        for c in 0..cols {
+            let col = table.columns.get(c).map(String::as_str).unwrap_or("");
+            let align = tag_value(col, "alignment").unwrap_or_else(|| "center".to_string());
+            let valign = tag_value(col, "valignment").unwrap_or_else(|| "top".to_string());
+            let width = tag_value(col, "width").unwrap_or_default();
+            let left_border = table
+                .rows
+                .first()
+                .and_then(|r| r.get(c))
+                .and_then(|cell| tag_value(&cell.open_tag, "leftline"))
+                .as_deref()
+                == Some("true");
+            if left_border && !booktabs {
+                spec.push('|');
+            }
+            if !matches!(width.as_str(), "" | "0pt" | "0bp" | "0cm" | "0in") {
+                let prefix = match align.as_str() {
+                    "left" | "block" => ">{\\raggedright\\arraybackslash}",
+                    "right" | "decimal" => ">{\\raggedleft\\arraybackslash}",
+                    "center" => ">{\\centering\\arraybackslash}",
+                    _ => "",
+                };
+                let column_type = match valign.as_str() {
+                    "middle" => 'm',
+                    "bottom" => 'b',
+                    _ => 'p',
+                };
+                spec.push_str(&format!(
+                    "{prefix}{column_type}{{{}}}",
+                    crate::model::lyx_length_to_tex(&width)
+                ));
+            } else {
+                match align.as_str() {
+                    "left" => spec.push('l'),
+                    "right" => spec.push('r'),
+                    "decimal" => spec.push_str("r@{.}l"),
+                    "block" | "center" => spec.push('c'),
+                    _ => spec.push('l'),
+                }
+            }
+        }
+        if !booktabs {
+            let right_border = table
+                .rows
+                .first()
+                .and_then(|r| r.get(cols.saturating_sub(1)))
+                .and_then(|cell| tag_value(&cell.open_tag, "rightline"))
+                .as_deref()
+                == Some("true");
+            if right_border {
+                spec.push('|');
             }
         }
         if spec.is_empty() {
             spec.push('c');
         }
-        let mut out = format!("\\begin{{tabular}}{{{spec}}}\n");
-        out.push_str("\\hline\n");
+        if booktabs {
+            self.uses.insert("booktabs");
+        }
+        let env = if longtable {
+            self.uses.insert("longtable");
+            "longtable"
+        } else {
+            "tabular"
+        };
+        let mut out = format!("\\begin{{{env}}}{{{spec}}}\n");
         let rows = table.rows.len();
         for (ri, row) in table.rows.iter().enumerate() {
-            let mut first = true;
-            for cell in row {
-                if !first {
-                    out.push_str(" & ");
+            if booktabs {
+                if ri == 0 {
+                    out.push_str("\\toprule\n");
+                } else {
+                    out.push_str("\\midrule\n");
                 }
-                first = false;
-                let mut text = String::new();
-                for (j, b) in cell.blocks.iter().enumerate() {
-                    if j > 0 {
-                        text.push_str(" \\par ");
-                    }
-                    text.push_str(self.inlines(&b.runs).trim());
+            } else {
+                let has_top = row
+                    .iter()
+                    .any(|cell| tag_value(&cell.open_tag, "topline").as_deref() == Some("true"));
+                let prev_bottom = ri > 0
+                    && table.rows.get(ri - 1).is_some_and(|prev| {
+                        prev.iter().any(|cell| {
+                            tag_value(&cell.open_tag, "bottomline").as_deref() == Some("true")
+                        })
+                    });
+                if has_top || prev_bottom {
+                    out.push_str("\\hline\n");
                 }
-                out.push_str(&text);
             }
-            let _ = (ri, rows);
+            let mut cells: Vec<String> = Vec::new();
+            let mut c = 0usize;
+            while c < cols {
+                let Some(cell) = row.get(c) else {
+                    c += 1;
+                    continue;
+                };
+                let mcol = tag_value(&cell.open_tag, "multicolumn");
+                if mcol.as_deref() == Some("2") {
+                    c += 1;
+                    continue;
+                }
+                let mut col_span = 1usize;
+                if mcol.as_deref() == Some("1") {
+                    while c + col_span < cols
+                        && row
+                            .get(c + col_span)
+                            .and_then(|next| tag_value(&next.open_tag, "multicolumn"))
+                            .as_deref()
+                            == Some("2")
+                    {
+                        col_span += 1;
+                    }
+                }
+                let mrow = tag_value(&cell.open_tag, "multirow");
+                let mut text = String::new();
+                if mrow.as_deref() != Some("4") {
+                    for (j, b) in cell.blocks.iter().enumerate() {
+                        if j > 0 {
+                            text.push_str(" \\par ");
+                        }
+                        text.push_str(self.inlines(&b.runs).trim());
+                    }
+                    if mrow.as_deref() == Some("3") {
+                        let mut span_rows = 1usize;
+                        let mut rr = ri + 1;
+                        while rr < rows
+                            && table
+                                .rows
+                                .get(rr)
+                                .and_then(|r| r.get(c))
+                                .and_then(|next| tag_value(&next.open_tag, "multirow"))
+                                .as_deref()
+                                == Some("4")
+                        {
+                            span_rows += 1;
+                            rr += 1;
+                        }
+                        text = format!("\\multirow{{{span_rows}}}{{*}}{{{text}}}");
+                    }
+                    if mcol.as_deref() == Some("1") {
+                        let align = tag_value(&cell.open_tag, "alignment")
+                            .unwrap_or_else(|| "c".to_string());
+                        let align = match align.as_str() {
+                            "left" | "block" => "l",
+                            "right" | "decimal" => "r",
+                            _ => "c",
+                        };
+                        text = format!("\\multicolumn{{{col_span}}}{{{align}}}{{{text}}}");
+                    }
+                }
+                if let Some(rot) = tag_value(&cell.open_tag, "rotate") {
+                    if let Ok(deg) = rot.trim().parse::<i32>() {
+                        if deg != 0 {
+                            self.uses.insert("graphics");
+                            text = format!("\\rotatebox[origin=c]{{{deg}}}{{{text}}}");
+                        }
+                    }
+                }
+                cells.push(text);
+                c += col_span;
+            }
+            out.push_str(&cells.join(" & "));
             out.push_str(" \\\\\n");
         }
-        out.push_str("\\hline\n\\end{tabular}\n");
+        if booktabs {
+            out.push_str("\\bottomrule\n");
+        } else if rows > 0 {
+            let has_bottom = table.rows.last().is_some_and(|row| {
+                row.iter()
+                    .any(|cell| tag_value(&cell.open_tag, "bottomline").as_deref() == Some("true"))
+            });
+            if has_bottom {
+                out.push_str("\\hline\n");
+            }
+        }
+        out.push_str(&format!("\\end{{{env}}}\n"));
+        if rotate != 0 {
+            self.uses.insert("graphics");
+            out = format!("\\rotatebox{{{rotate}}}{{\n{out}}}");
+        }
         out
     }
 
@@ -1152,6 +1299,12 @@ impl Exporter {
         if self.uses.contains("multirow") {
             out.push_str("\\usepackage{multirow}\n");
             out.push_str("\\usepackage{array}\n");
+        }
+        if self.uses.contains("booktabs") {
+            out.push_str("\\usepackage{booktabs}\n");
+        }
+        if self.uses.contains("longtable") {
+            out.push_str("\\usepackage{longtable}\n");
         }
         if self.uses.contains("fancybox") {
             out.push_str("\\usepackage{fancybox}\n");
@@ -1723,7 +1876,7 @@ fn quote_tex(kind: &str) -> &'static str {
     }
 }
 
-fn attr_value(tag: &str, key: &str) -> Option<String> {
+fn tag_value(tag: &str, key: &str) -> Option<String> {
     let needle = format!("{key}=\"");
     let start = tag.find(&needle)? + needle.len();
     let end = tag[start..].find('"')? + start;

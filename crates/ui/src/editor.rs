@@ -936,6 +936,21 @@ impl LatexApp {
                                 let mut move_col_left = false;
                                 let mut move_col_right = false;
                                 let mut set_align: Option<String> = None;
+                                let mut set_col_valign: Option<String> = None;
+                                let mut set_cell_valign: Option<String> = None;
+                                let mut set_table_valign: Option<String> = None;
+                                let mut toggle_lines = [false; 4];
+                                let mut all_borders: Option<bool> = None;
+                                let mut outer_borders: Option<bool> = None;
+                                let mut inner_lines = false;
+                                let mut booktabs_toggle = false;
+                                let mut longtable_toggle = false;
+                                let mut rotate_table = false;
+                                let mut rotate_cell = false;
+                                let mut merge_right_cell = false;
+                                let mut merge_down_cell = false;
+                                let mut split_cell = false;
+                                let mut set_width = false;
                                 let mut delete_table = false;
                                 let selected_here = self.selected_cell;
                                 let palette = self.palette.clone();
@@ -1330,6 +1345,111 @@ impl LatexApp {
                                                     delete_table = true;
                                                 }
                                             });
+                                            let ctrl_cell = selected_here
+                                                .unwrap_or((rows.saturating_sub(1), cols.saturating_sub(1), 0));
+                                            let ctrl_row = ctrl_cell.0.min(rows.saturating_sub(1));
+                                            let ctrl_col = ctrl_cell.1.min(cols.saturating_sub(1));
+                                            let col_tag = table.columns.get(ctrl_col).cloned().unwrap_or_default();
+                                            let cur_col_valign = if col_tag.contains("valignment=\"middle\"") {
+                                                "middle"
+                                            } else if col_tag.contains("valignment=\"bottom\"") {
+                                                "bottom"
+                                            } else {
+                                                "top"
+                                            };
+                                            let cell_tag = table
+                                                .rows
+                                                .get(ctrl_row)
+                                                .and_then(|r| r.get(ctrl_col))
+                                                .map(|c| c.open_tag.clone())
+                                                .unwrap_or_default();
+                                            let cur_cell_valign = if cell_tag.contains("valignment=\"middle\"") {
+                                                "middle"
+                                            } else if cell_tag.contains("valignment=\"bottom\"") {
+                                                "bottom"
+                                            } else {
+                                                "top"
+                                            };
+                                            let cur_table_valign = if table.features.contains("tabularvalignment=\"top\"") {
+                                                "top"
+                                            } else if table.features.contains("tabularvalignment=\"bottom\"") {
+                                                "bottom"
+                                            } else {
+                                                "middle"
+                                            };
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label("Column valign:");
+                                                egui::ComboBox::from_id_salt("table_col_valign_combo")
+                                                    .selected_text(cur_col_valign)
+                                                    .show_ui(ui, |ui| {
+                                                        for v in ["top", "middle", "bottom"] {
+                                                            if ui.selectable_label(cur_col_valign == v, v).clicked() {
+                                                                set_col_valign = Some(v.to_string());
+                                                            }
+                                                        }
+                                                    });
+                                                ui.label("Cell valign:");
+                                                egui::ComboBox::from_id_salt("table_cell_valign_combo")
+                                                    .selected_text(cur_cell_valign)
+                                                    .show_ui(ui, |ui| {
+                                                        for v in ["top", "middle", "bottom"] {
+                                                            if ui.selectable_label(cur_cell_valign == v, v).clicked() {
+                                                                set_cell_valign = Some(v.to_string());
+                                                            }
+                                                        }
+                                                    });
+                                                ui.label("Table valign:");
+                                                egui::ComboBox::from_id_salt("table_valign_combo")
+                                                    .selected_text(cur_table_valign)
+                                                    .show_ui(ui, |ui| {
+                                                        for v in ["top", "middle", "bottom"] {
+                                                            if ui.selectable_label(cur_table_valign == v, v).clicked() {
+                                                                set_table_valign = Some(v.to_string());
+                                                            }
+                                                        }
+                                                    });
+                                            });
+                                            ui.horizontal_wrapped(|ui| {
+                                                if ui.small_button("Top line").clicked() { toggle_lines[0] = true; }
+                                                if ui.small_button("Bottom line").clicked() { toggle_lines[1] = true; }
+                                                if ui.small_button("Left line").clicked() { toggle_lines[2] = true; }
+                                                if ui.small_button("Right line").clicked() { toggle_lines[3] = true; }
+                                                if ui.small_button("All borders").clicked() { all_borders = Some(true); }
+                                                if ui.small_button("No borders").clicked() { all_borders = Some(false); }
+                                                if ui.small_button("Outer borders").clicked() { outer_borders = Some(true); }
+                                                if ui.small_button("Inner lines").clicked() { inner_lines = true; }
+                                                if ui.selectable_label(table.is_booktabs(), "Booktabs").clicked() { booktabs_toggle = true; }
+                                                if ui.selectable_label(table.is_longtable(), "Longtable").clicked() { longtable_toggle = true; }
+                                                if ui
+                                                    .selectable_label(
+                                                        table.features.contains("rotate=\"90\"") || table.features.contains("rotate=\"-90\""),
+                                                        "Rotate table",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    rotate_table = true;
+                                                }
+                                                if ui
+                                                    .selectable_label(cell_tag.contains("rotate=\"90\""), "Rotate cell")
+                                                    .clicked()
+                                                {
+                                                    rotate_cell = true;
+                                                }
+                                                if ui.small_button("Merge right").clicked() { merge_right_cell = true; }
+                                                if ui.small_button("Merge down").clicked() { merge_down_cell = true; }
+                                                if ui.small_button("Split").clicked() { split_cell = true; }
+                                            });
+                                            ui.horizontal(|ui| {
+                                                ui.label("Column width:");
+                                                ui.add(
+                                                    egui::TextEdit::singleline(&mut self.table_col_width)
+                                                        .desired_width(80.0)
+                                                        .hint_text("2cm, 0pt"),
+                                                );
+                                                if ui.small_button("Set width").clicked() {
+                                                    set_width = true;
+                                                }
+                                            });
                                         }
                                     });
                                 });
@@ -1373,6 +1493,21 @@ impl LatexApp {
                                     || move_col_left
                                     || move_col_right
                                     || set_align.is_some()
+                                    || set_col_valign.is_some()
+                                    || set_cell_valign.is_some()
+                                    || set_table_valign.is_some()
+                                    || toggle_lines.iter().any(|v| *v)
+                                    || all_borders.is_some()
+                                    || outer_borders.is_some()
+                                    || inner_lines
+                                    || booktabs_toggle
+                                    || longtable_toggle
+                                    || rotate_table
+                                    || rotate_cell
+                                    || merge_right_cell
+                                    || merge_down_cell
+                                    || split_cell
+                                    || set_width
                                 {
                                     if !(table_focus && self.focus_prev.as_ref() == Some(&path)) {
                                         self.push_undo();
@@ -1479,6 +1614,78 @@ impl LatexApp {
                                     }
                                     if let Some(align) = set_align.as_deref() {
                                         table.set_column_alignment(target_col, align);
+                                    }
+                                    if let Some(v) = set_col_valign.as_deref() {
+                                        table.set_column_valignment(target_col, v);
+                                    }
+                                    if let Some(v) = set_cell_valign.as_deref() {
+                                        table.set_cell_valignment(target_row, target_col, v);
+                                    }
+                                    if let Some(v) = set_table_valign.as_deref() {
+                                        table.set_table_valignment(v);
+                                    }
+                                    for (i, side) in ["topline", "bottomline", "leftline", "rightline"]
+                                        .iter()
+                                        .enumerate()
+                                    {
+                                        if toggle_lines[i] {
+                                            table.toggle_cell_line(target_row, target_col, side);
+                                        }
+                                    }
+                                    if let Some(on) = all_borders {
+                                        table.set_all_borders(on);
+                                    }
+                                    if outer_borders.is_some() {
+                                        table.set_outer_borders(true);
+                                    }
+                                    if inner_lines {
+                                        table.toggle_inner_lines();
+                                    }
+                                    if booktabs_toggle {
+                                        let next = !table.is_booktabs();
+                                        table.set_booktabs(next);
+                                    }
+                                    if longtable_toggle {
+                                        let next = !table.is_longtable();
+                                        table.set_longtable(next);
+                                    }
+                                    if rotate_table {
+                                        let current = if table.features.contains("rotate=\"90\"")
+                                            || table.features.contains("rotate=\"-90\"")
+                                        {
+                                            0
+                                        } else {
+                                            90
+                                        };
+                                        table.set_table_rotation(current);
+                                    }
+                                    if rotate_cell {
+                                        let current = table
+                                            .rows
+                                            .get(target_row)
+                                            .and_then(|r| r.get(target_col))
+                                            .map(|c| {
+                                                if c.open_tag.contains("rotate=\"90\"") {
+                                                    0
+                                                } else {
+                                                    90
+                                                }
+                                            })
+                                            .unwrap_or(0);
+                                        table.set_cell_rotation(target_row, target_col, current);
+                                    }
+                                    if merge_right_cell {
+                                        table.merge_right(target_row, target_col);
+                                    }
+                                    if merge_down_cell {
+                                        table.merge_down(target_row, target_col);
+                                    }
+                                    if split_cell {
+                                        table.split_cell(target_row, target_col);
+                                    }
+                                    if set_width {
+                                        let width = self.table_col_width.trim().to_string();
+                                        table.set_column_width(target_col, &width);
                                     }
                                     table.sync_tags();
                                     table_changed = true;

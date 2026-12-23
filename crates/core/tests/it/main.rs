@@ -969,3 +969,55 @@ fn bibliography_inset_exports_bibtex_and_biblatex() {
         "{tex}"
     );
 }
+
+#[test]
+fn advanced_table_features_roundtrip_and_export() {
+    let mut table = Table::new(3, 3);
+    table.set_cell_text(0, 0, "span");
+    table.set_cell_text(1, 0, "multi");
+    table.set_cell_text(2, 2, "end");
+    assert!(table.merge_right(0, 0));
+    // Merge right again from the first cell extends across the third column.
+    assert!(table.merge_right(0, 0));
+    assert!(table.merge_down(1, 0));
+    table.set_column_width(1, "2cm");
+    table.set_column_valignment(1, "middle");
+    table.set_cell_valignment(0, 1, "bottom");
+    table.set_table_valignment("top");
+    assert!(table.toggle_cell_line(2, 2, "bottomline"));
+    table.set_outer_borders(true);
+    table.set_booktabs(true);
+    table.set_table_rotation(90);
+    table.set_cell_rotation(2, 2, 90);
+    let mut doc = Document::new();
+    doc.blocks[0].runs.push(Inline::Tabular {
+        table: table.clone(),
+    });
+    let tex = export_latex(&doc);
+    for expected in [
+        "\\usepackage{booktabs}",
+        "\\toprule",
+        "\\bottomrule",
+        "\\multicolumn{3}{c}{span}",
+        "\\multirow{2}{*}{multi}",
+        ">{\\centering\\arraybackslash}m{2cm}",
+        "\\rotatebox{90}{",
+        "\\rotatebox[origin=c]{90}{end}",
+    ] {
+        assert!(tex.contains(expected), "missing {expected:?} in:\n{tex}");
+    }
+    // .lyx roundtrip retains features and merged cell tags.
+    let back = parse_lyx(&write_lyx(&doc)).expect("parse");
+    let t = back.blocks[0]
+        .runs
+        .iter()
+        .find_map(|r| match r {
+            Inline::Tabular { table } => Some(table),
+            _ => None,
+        })
+        .expect("table");
+    assert!(t.is_booktabs());
+    assert!(t.features.contains("rotate=\"90\""));
+    assert!(t.rows[0][0].open_tag.contains("multicolumn=\"1\""));
+    assert!(t.rows[1][0].open_tag.contains("multirow=\"3\""));
+}

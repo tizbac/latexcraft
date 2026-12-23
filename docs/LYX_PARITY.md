@@ -161,13 +161,13 @@ Key source-level findings that corrected this matrix:
 | Add/delete row and column at selected cell | ✅ | ✅ | Insert above/below, left/right; delete current row/column; delete table; selected cell highlighted. |
 | Copy/move rows and columns | ✅ | ✅ | Copy row/col and move row up/down / col left/right from the table controls; core operations keep cell tags in sync. |
 | Cell/column horizontal alignment (justify/left/center/right/decimal) | ✅ | ✅ | Initial table alignment and per-column controls for left/center/right/justified(`block`)/decimal; decimal exports `r@{.}l` like LyX. |
-| Vertical alignment (cell, row, table) | ✅ | 🟡 | Preserved in tags; no UI controls. |
-| Multicolumn / multirow / vertical offset | ✅ | ⬜ | Not implemented in model/UI (multirow package mention on export only). |
-| Cell rotation / table rotation | ✅ | ⬜ | Source supports 90°/custom rotation; pending. |
-| Borders (per-cell, inner/all, trim, formal/booktabs) | ✅ | 🟡 | Cell tags sync and export; no border toggles/booktabs/trim UI. |
-| Column widths (variable/custom/text length) | ✅ | 🟡 | Width tags preserved/exported partially; no width controls. |
-| Multi-page table (`longtable`, header/footer repeat) | ✅ | ⬜ | Pending. |
-| Table Settings dialog | ✅ | 🟡 | Basic insert dialog; full LyX table settings tabs (Table Settings/Borders/Multi-Page Table) pending. |
+| Vertical alignment (cell, column, table) | ✅ | ✅ | Column/cell/table vertical alignment controls with tag round-trip and fixed-width column export (`p`/`m`/`b`). |
+| Multicolumn / multirow | ✅ | ✅ | Merge right/down and split controls with LyX multicolumn/multirow tags; exports `\multicolumn` and `\multirow` (vertical offset UI pending). |
+| Cell rotation / table rotation | ✅ | ✅ | Rotate table and rotate cell toggles (90°), tag round-trip and `\rotatebox` export. |
+| Borders (per-cell, inner/all, trim, formal/booktabs) | ✅ | ✅ | Per-cell top/bottom/left/right toggles, all/no/outer borders, inner lines toggle, booktabs formal style and LaTeX rule export. |
+| Column widths (variable/custom/text length) | ✅ | 🟡 | Custom column width field sets width tags and exports fixed-width `p`/`m`/`b` columns; variable-width (`X`) columns pending. |
+| Multi-page table (`longtable`) | ✅ | 🟡 | Longtable toggle exports `longtable` plus package; repeating header/footer row settings pending. |
+| Table Settings controls | ✅ | 🟡 | Inline table controls cover rows/columns, copy/move, alignment, valignment, widths, borders, booktabs, rotation, merge/split, longtable and delete; a separate tabbed table-settings dialog is still pending. |
 | Table context menus (Math/Table/Rows & Columns) | ✅ | ⬜ | Pending. |
 
 ## 6. Graphics
@@ -276,7 +276,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - [x] Include dialog: Verbatim, Verbatim*, Program Listing/Listings, listing parameters, preview.
 - [x] Include dialog: bypass validation, mark spaces, edit externally, file browser.
 - [x] Table: copy/move row/column and justify/decimal column alignment.
-- [ ] Table: vertical alignment, border/all/inner/trim toggles, booktabs, widths, rotation, multicolumn/multirow, longtable.
+- [x] Table: vertical alignment, border/all/outer/inner toggles, booktabs, custom widths, rotation, multicolumn/multirow merge/split, longtable.
 - [x] Space dialog: complete the remaining LyX space kinds; add VSpace, Horizontal Line, Phantom/HPhantom/VPhantom.
 - [x] Add Newpage/pagebreak/clearpage/cleardoublepage/nopagebreak insert actions and export.
 - [ ] Add Note variants (Comment, Greyed Out), Branch manager/inset, Info/date-time fields, Counter values.
@@ -304,6 +304,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - **Step 4 — Downloaded and audited LyX 2.4.3 source.** Extracted the official 2.4.3 tarball (SHA-256 recorded above), inspected `src/insets`, the 94 Qt `.ui` forms, `lib/ui/stdmenus.inc`, `stdtoolbars.inc`, `stdcontext.inc`, layouts/modules/cite engines and binding files. Rewrote this matrix from the source evidence, corrected over-optimistic statuses (Character, Paragraph, Reference, Citation, Include, Box, Document Settings, Page Layout, Tables, Graphics), and added a source-audited implementation checklist. Next work starts at checklist A.
 - **Step 5 — Checklist A batch 1 (space/page/box/phantom/line).** Implemented all eight LyX Box variants with matching LaTeX packages/macros; completed all 23 LyX Space kinds; added VSpace, Phantom/HPhantom/VPhantom and Horizontal Line dialogs plus matching LaTeX export; added Newpage/pagebreak/nopagebreak/clearpage/cleardoublepage parsing, writing, export and insert menu actions; added core round-trip/export tests. Updated matrix and checklist.
 
+- **Step 15 — Advanced table controls.** Added column/cell/table vertical alignment, top/bottom/left/right/all/no/outer/inner border toggles, booktabs, custom column widths, table/cell rotation, merge right/down/split and longtable toggle; improved LaTeX table export and added round-trip/export tests.
 - **Step 14 — References, bibliography manager and include extras.** Added reference sort/group/in-buffer controls; citation pre/post lists; Bib(la)TeX Bibliography dialog with bibliographystyle/bibliography and biblatex/bibtopic export; include Browse, Edit Externally, Bypass validation and Mark spaces; platform include-file picker/external-open hooks; added bibliography export tests.
 - **Step 13 — Box sizing/alignment/decoration controls.** Added width, height, inner box, alignment, page-break, thickness, separation, shadow, frame/background color controls to the Box dialog and improved LaTeX box export (framebox/fcolorbox/parbox/framed settings); added tests.
 - **Step 12 — Symbols dialog.** Added categorized symbol browser (Greek, arrows, operators, relations, sets/logic, punctuation/currency, IPA characters) with Unicode insertion and IPA character support in the symbol list.

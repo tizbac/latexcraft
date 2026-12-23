@@ -1222,15 +1222,9 @@ impl Table {
         true
     }
 
-    fn default_cell_tag(col: usize, cols: usize) -> String {
-        format!(
-            "<cell alignment=\"center\" valignment=\"top\" topline=\"true\" bottomline=\"true\" leftline=\"true\"{} usebox=\"none\">",
-            if col + 1 == cols {
-                " rightline=\"true\""
-            } else {
-                ""
-            }
-        )
+    fn default_cell_tag(_col: usize, _cols: usize) -> String {
+        "<cell alignment=\"center\" valignment=\"top\" topline=\"true\" leftline=\"true\" usebox=\"none\">"
+            .to_string()
     }
 
     /// Insert a row at `at` (0..=rows), copying column count and column alignment.
@@ -1406,6 +1400,260 @@ impl Table {
         }
     }
 
+    pub fn set_table_valignment(&mut self, valign: &str) {
+        let valign = match valign {
+            "top" | "middle" | "bottom" => valign,
+            _ => "middle",
+        };
+        self.features = set_tag_attr(&self.features, "tabularvalignment", valign);
+    }
+
+    pub fn set_column_valignment(&mut self, col: usize, valign: &str) {
+        let valign = match valign {
+            "top" | "middle" | "bottom" => valign,
+            _ => "top",
+        };
+        if let Some(line) = self.columns.get_mut(col) {
+            *line = set_tag_attr(line, "valignment", valign);
+        }
+        for row in &mut self.rows {
+            if let Some(cell) = row.get_mut(col) {
+                cell.open_tag = set_tag_attr(&cell.open_tag, "valignment", valign);
+            }
+        }
+    }
+
+    pub fn set_cell_valignment(&mut self, r: usize, c: usize, valign: &str) {
+        let valign = match valign {
+            "top" | "middle" | "bottom" => valign,
+            _ => "top",
+        };
+        if let Some(cell) = self.rows.get_mut(r).and_then(|row| row.get_mut(c)) {
+            cell.open_tag = set_tag_attr(&cell.open_tag, "valignment", valign);
+        }
+    }
+
+    pub fn set_column_width(&mut self, col: usize, width: &str) {
+        if let Some(line) = self.columns.get_mut(col) {
+            *line = set_tag_attr(line, "width", width.trim());
+            if !matches!(
+                tag_attr(line, "alignment").as_deref(),
+                Some("left" | "right" | "center" | "block" | "decimal")
+            ) {
+                *line = set_tag_attr(line, "alignment", "left");
+            }
+        }
+    }
+
+    pub fn set_table_rotation(&mut self, degrees: i32) {
+        if degrees == 0 {
+            self.features = set_tag_attr(&self.features, "rotate", "0");
+        } else {
+            self.features = set_tag_attr(&self.features, "rotate", &degrees.to_string());
+        }
+    }
+
+    pub fn set_cell_rotation(&mut self, r: usize, c: usize, degrees: i32) {
+        if let Some(cell) = self.rows.get_mut(r).and_then(|row| row.get_mut(c)) {
+            cell.open_tag = set_tag_attr(&cell.open_tag, "rotate", &degrees.to_string());
+        }
+    }
+
+    pub fn set_booktabs(&mut self, enabled: bool) {
+        self.features = set_tag_attr(
+            &self.features,
+            "booktabs",
+            if enabled { "true" } else { "false" },
+        );
+    }
+
+    pub fn is_booktabs(&self) -> bool {
+        tag_attr(&self.features, "booktabs").as_deref() == Some("true")
+    }
+
+    pub fn set_longtable(&mut self, enabled: bool) {
+        self.features = set_tag_attr(
+            &self.features,
+            "islongtable",
+            if enabled { "true" } else { "false" },
+        );
+    }
+
+    pub fn is_longtable(&self) -> bool {
+        tag_attr(&self.features, "islongtable").as_deref() == Some("true")
+    }
+
+    fn cell_line_mut(&mut self, r: usize, c: usize, side: &str) -> Option<&mut TableCell> {
+        let cell = self.rows.get_mut(r)?.get_mut(c)?;
+        let current = tag_attr(&cell.open_tag, side).as_deref() == Some("true");
+        cell.open_tag = set_tag_attr(&cell.open_tag, side, if current { "false" } else { "true" });
+        Some(cell)
+    }
+
+    pub fn toggle_cell_line(&mut self, r: usize, c: usize, side: &str) -> bool {
+        if !matches!(side, "topline" | "bottomline" | "leftline" | "rightline") {
+            return false;
+        }
+        self.cell_line_mut(r, c, side).is_some()
+    }
+
+    pub fn set_all_borders(&mut self, enabled: bool) {
+        let value = if enabled { "true" } else { "false" };
+        for row in &mut self.rows {
+            for cell in row {
+                for side in ["topline", "bottomline", "leftline", "rightline"] {
+                    cell.open_tag = set_tag_attr(&cell.open_tag, side, value);
+                }
+            }
+        }
+    }
+
+    pub fn set_outer_borders(&mut self, enabled: bool) {
+        let rows = self.rows.len();
+        let cols = self.cols();
+        let value = if enabled { "true" } else { "false" };
+        for (ri, row) in self.rows.iter_mut().enumerate() {
+            for (ci, cell) in row.iter_mut().enumerate() {
+                if ri == 0 {
+                    cell.open_tag = set_tag_attr(&cell.open_tag, "topline", value);
+                }
+                if ri + 1 == rows {
+                    cell.open_tag = set_tag_attr(&cell.open_tag, "bottomline", value);
+                }
+                if ci == 0 {
+                    cell.open_tag = set_tag_attr(&cell.open_tag, "leftline", value);
+                }
+                if ci + 1 == cols {
+                    cell.open_tag = set_tag_attr(&cell.open_tag, "rightline", value);
+                }
+            }
+        }
+    }
+
+    pub fn toggle_inner_lines(&mut self) {
+        let rows = self.rows.len();
+        let cols = self.cols();
+        for (ri, row) in self.rows.iter_mut().enumerate() {
+            for (ci, cell) in row.iter_mut().enumerate() {
+                if ri + 1 < rows {
+                    let cur = tag_attr(&cell.open_tag, "bottomline").as_deref() == Some("true");
+                    cell.open_tag = set_tag_attr(
+                        &cell.open_tag,
+                        "bottomline",
+                        if cur { "false" } else { "true" },
+                    );
+                }
+                if ci + 1 < cols {
+                    let cur = tag_attr(&cell.open_tag, "rightline").as_deref() == Some("true");
+                    cell.open_tag = set_tag_attr(
+                        &cell.open_tag,
+                        "rightline",
+                        if cur { "false" } else { "true" },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Merge the selected cell with the next normal cell to the right.
+    pub fn merge_right(&mut self, r: usize, c: usize) -> bool {
+        let cols = self.cols();
+        let Some(row) = self.rows.get_mut(r) else {
+            return false;
+        };
+        if c + 1 >= cols {
+            return false;
+        }
+        let mut target = None;
+        let mut k = c;
+        while k < cols {
+            let val = tag_attr(&row[k].open_tag, "multicolumn");
+            if k == c {
+                if matches!(val.as_deref(), Some("2" | "4")) {
+                    return false;
+                }
+                k += 1;
+                continue;
+            }
+            if matches!(val.as_deref(), Some("2")) {
+                k += 1;
+                continue;
+            }
+            target = Some(k);
+            break;
+        }
+        let Some(t) = target else {
+            return false;
+        };
+        row[c].open_tag = set_tag_attr(&row[c].open_tag, "multicolumn", "1");
+        row[t].open_tag = set_tag_attr(&row[t].open_tag, "multicolumn", "2");
+        true
+    }
+
+    /// Merge the selected cell with the next normal cell below.
+    pub fn merge_down(&mut self, r: usize, c: usize) -> bool {
+        let rows = self.rows.len();
+        if r + 1 >= rows {
+            return false;
+        }
+        let mut target = None;
+        let mut k = r + 1;
+        while k < rows {
+            let val = self.rows[k]
+                .get(c)
+                .and_then(|cell| tag_attr(&cell.open_tag, "multirow"));
+            if matches!(val.as_deref(), Some("4")) {
+                k += 1;
+                continue;
+            }
+            target = Some(k);
+            break;
+        }
+        let Some(t) = target else {
+            return false;
+        };
+        if let Some(cell) = self.rows.get_mut(r).and_then(|row| row.get_mut(c)) {
+            cell.open_tag = set_tag_attr(&cell.open_tag, "multirow", "3");
+        }
+        if let Some(cell) = self.rows.get_mut(t).and_then(|row| row.get_mut(c)) {
+            cell.open_tag = set_tag_attr(&cell.open_tag, "multirow", "4");
+        }
+        true
+    }
+
+    pub fn split_cell(&mut self, r: usize, c: usize) {
+        let cols = self.cols();
+        let rows = self.rows.len();
+        if let Some(row) = self.rows.get_mut(r) {
+            let mut k = c;
+            while k < cols {
+                let part = row
+                    .get(k)
+                    .and_then(|cell| tag_attr(&cell.open_tag, "multicolumn"));
+                if k == c || matches!(part.as_deref(), Some("2")) {
+                    if let Some(cell) = row.get_mut(k) {
+                        cell.open_tag = set_tag_attr(&cell.open_tag, "multicolumn", "0");
+                    }
+                    k += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        for k in r..rows {
+            let part = self.rows[k]
+                .get(c)
+                .and_then(|cell| tag_attr(&cell.open_tag, "multirow"));
+            if k == r || matches!(part.as_deref(), Some("4")) {
+                if let Some(cell) = self.rows[k].get_mut(c) {
+                    cell.open_tag = set_tag_attr(&cell.open_tag, "multirow", "0");
+                }
+            } else {
+                break;
+            }
+        }
+    }
+
     /// Bring column/cell XML-ish tags in sync with the current row/column count and borders.
     pub fn sync_tags(&mut self) {
         let cols = self.cols();
@@ -1430,14 +1678,22 @@ impl Table {
                 if let Some(a) = aligns.get(ci) {
                     tag = set_tag_attr(&tag, "alignment", a);
                 }
-                let top = ri == 0;
-                let bottom = ri + 1 == row_count;
-                let left = ci == 0;
-                let right = ci + 1 == cols;
-                tag = set_tag_attr(&tag, "topline", if top { "true" } else { "false" });
-                tag = set_tag_attr(&tag, "bottomline", if bottom { "true" } else { "false" });
-                tag = set_tag_attr(&tag, "leftline", if left { "true" } else { "false" });
-                tag = set_tag_attr(&tag, "rightline", if right { "true" } else { "false" });
+                // Preserve explicit border toggles; supply LyX grid defaults only when an
+                // attribute is missing (top/left on every cell, bottom/right on the edges).
+                if !tag_has_attr(&tag, "topline") {
+                    tag = set_tag_attr(&tag, "topline", "true");
+                }
+                if !tag_has_attr(&tag, "leftline") {
+                    tag = set_tag_attr(&tag, "leftline", "true");
+                }
+                if !tag_has_attr(&tag, "bottomline") {
+                    let bottom = ri + 1 == row_count;
+                    tag = set_tag_attr(&tag, "bottomline", if bottom { "true" } else { "false" });
+                }
+                if !tag_has_attr(&tag, "rightline") {
+                    let right = ci + 1 == cols;
+                    tag = set_tag_attr(&tag, "rightline", if right { "true" } else { "false" });
+                }
                 cell.open_tag = tag;
             }
             while row.len() < cols {
@@ -1450,6 +1706,10 @@ impl Table {
             row.truncate(cols);
         }
     }
+}
+
+fn tag_has_attr(tag: &str, key: &str) -> bool {
+    tag.contains(&format!("{key}=\""))
 }
 
 fn tag_attr(tag: &str, key: &str) -> Option<String> {
