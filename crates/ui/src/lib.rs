@@ -411,6 +411,8 @@ pub struct InlineFormulaEdit {
     pub display: bool,
     pub focus_requested: bool,
     pub had_focus: bool,
+    /// Caret byte offset inside `text` (updated while the inline editor is visible).
+    pub cursor: Option<usize>,
 }
 
 /// A background document kept in a tab.
@@ -1256,6 +1258,105 @@ impl LatexApp {
         self.selected.as_deref().and_then(|p| self.block(p))
     }
 
+    /// Write the source currently being edited in an inline math element back into the
+    /// document model so previews, saving and export always see the latest text.
+    pub(crate) fn apply_inline_formula_text(&mut self, edit: &InlineFormulaEdit) {
+        let inner = crate::math_render::clean_source(&edit.text);
+        let source = if edit.display {
+            if inner.trim().is_empty() {
+                "\\[\n\n\\]".to_string()
+            } else {
+                format!("\\[\n{}\n\\]", inner.trim())
+            }
+        } else if inner.trim().is_empty() {
+            "$ $".to_string()
+        } else {
+            format!("${}$", inner.trim())
+        };
+        if let Some(b) = self.formula_block_mut(&edit.path, edit.cell)
+            && let Some(Inline::Formula { source: slot }) = b.runs.get_mut(edit.index)
+        {
+            *slot = source;
+        }
+        if let Some(top) = self.block(&edit.path).cloned() {
+            let t = crate::editor::ui_text(&top);
+            self.edit_buf.insert(edit.path.clone(), t);
+        }
+        self.selected = Some(edit.path.clone());
+        self.selected_cell = edit.cell;
+        self.dirty = true;
+    }
+
+    /// Discard or clean up the active inline math element (called after Enter/click-away
+    /// or when an action wants to finish math mode).
+    pub(crate) fn finish_active_math(&mut self, remove_if_empty: bool) {
+        let Some(edit) = self.inline_formula.take() else {
+            return;
+        };
+        let inner = crate::math_render::clean_source(&edit.text);
+        if inner.trim().is_empty() && remove_if_empty {
+            self.push_undo();
+            if let Some(b) = self.formula_block_mut(&edit.path, edit.cell)
+                && edit.index < b.runs.len()
+            {
+                b.runs.remove(edit.index);
+            }
+            if let Some(top) = self.block(&edit.path).cloned() {
+                let t = crate::editor::ui_text(&top);
+                self.edit_buf.insert(edit.path.clone(), t);
+            }
+            self.dirty = true;
+        } else {
+            self.apply_inline_formula_text(&edit);
+        }
+    }
+
+    /// Transform the active inline formula text (used by math styles/spacing/CAS) and
+    /// keep its editor focused.
+    pub(crate) fn transform_active_math(&mut self, f: impl FnOnce(&str) -> String) -> bool {
+        let Some(mut edit) = self.inline_formula.clone() else {
+            return false;
+        };
+        let inner = crate::math_render::clean_source(&edit.text);
+        edit.text = f(&inner);
+        edit.cursor = Some(edit.text.len());
+        edit.focus_requested = true;
+        self.apply_inline_formula_text(&edit);
+        self.inline_formula = Some(edit);
+        true
+    }
+
+    /// Insert a math snippet at the caret of the active inline formula. If no formula is
+    /// active, a new inline math element is created at the document caret and receives the
+    /// snippet. This is what the math palette buttons use, so symbols are always usable
+    /// without any popup dialog.
+    pub(crate) fn insert_math_snippet(&mut self, raw_snippet: &str) -> bool {
+        let mut snippet = raw_snippet.trim().to_string();
+        if snippet.starts_with("$$") && snippet.ends_with("$$") && snippet.len() >= 4 {
+            snippet = snippet[2..snippet.len() - 2].to_string();
+        } else if snippet.starts_with('$') && snippet.ends_with('$') && snippet.len() >= 2 {
+            snippet = snippet[1..snippet.len() - 1].to_string();
+        } else if snippet.starts_with("\\[") && snippet.ends_with("\\]") {
+            snippet = snippet[2..snippet.len() - 2].trim().to_string();
+        }
+        if self.inline_formula.is_none() {
+            self.start_inline_formula(false);
+        }
+        let Some(mut edit) = self.inline_formula.clone() else {
+            return false;
+        };
+        let mut pos = edit.cursor.unwrap_or(edit.text.len()).min(edit.text.len());
+        while pos > 0 && !edit.text.is_char_boundary(pos) {
+            pos -= 1;
+        }
+        edit.text.insert_str(pos, &snippet);
+        edit.cursor = Some(pos + snippet.len());
+        edit.focus_requested = true;
+        self.apply_inline_formula_text(&edit);
+        self.inline_formula = Some(edit);
+        true
+    }
+
     pub fn find_label_path_pub(&self, label: &str) -> Option<Vec<usize>> {
         fn walk(blocks: &[Block], prefix: &mut Vec<usize>, label: &str) -> Option<Vec<usize>> {
             for (i, b) in blocks.iter().enumerate() {
@@ -2059,20 +2160,22 @@ impl LatexApp {
                     }));
                 }
                 Action::InsertFormula { source, display } => {
-                    let source = if display {
-                        if source.trim_start().starts_with("\\[")
+                    if !display {
+                        // Palette/symbol buttons insert directly into the active inline
+                        // math element (creating one when needed), never into a popup.
+                        self.insert_math_snippet(&source);
+                        self.status = "Inserted into math element".to_string();
+                    } else {
+                        if self.inline_formula.is_some() {
+                            self.finish_active_math(true);
+                        }
+                        let source = if source.trim_start().starts_with("\\[")
                             || source.trim_start().starts_with("\\begin")
                         {
                             source
                         } else {
                             format!("\\[\n{}\n\\]", source.trim())
-                        }
-                    } else if source.trim_start().starts_with('$') || source.contains('$') {
-                        source
-                    } else {
-                        format!("${}$", source.trim())
-                    };
-                    if display {
+                        };
                         let mut b = Block::new("Standard");
                         b.runs.push(Inline::Formula { source });
                         let pos = self
@@ -2084,11 +2187,36 @@ impl LatexApp {
                         self.selected = Some(next_path(&pos, &self.doc.blocks));
                         self.dirty = true;
                         self.rebuild_cache();
-                    } else {
-                        self.append_inline(Inline::Formula { source });
                     }
                 }
                 Action::MathFontStyle(cmd) => {
+                    let active_cmd = cmd.clone();
+                    if self.transform_active_math(|inner| match active_cmd.as_str() {
+                        "limits" | "nolimits" => {
+                            let mut out = inner.to_string();
+                            for op in [
+                                "\\sum", "\\prod", "\\int", "\\oint", "\\bigcup", "\\bigcap",
+                                "\\lim", "\\max", "\\min", "\\sup", "\\inf",
+                            ] {
+                                if let Some(pos) = out.find(op) {
+                                    let after = pos + op.len();
+                                    out.insert_str(after, &format!("\\{active_cmd}"));
+                                    break;
+                                }
+                            }
+                            if out == inner {
+                                out.push_str(&format!("\\{active_cmd}"));
+                            }
+                            out
+                        }
+                        "displaystyle" | "textstyle" | "scriptstyle" | "scriptscriptstyle" => {
+                            format!("{{\\{active_cmd} {inner}}}")
+                        }
+                        _ => format!("\\{active_cmd}{{{inner}}}"),
+                    }) {
+                        self.status = format!("Applied math style \\{cmd}");
+                        continue;
+                    }
                     let path = self.selected.clone().unwrap_or_else(|| vec![0]);
                     let mut mutated = false;
                     if let Some(b) = self.block_mut(&path) {
@@ -2146,6 +2274,11 @@ impl LatexApp {
                     }
                 }
                 Action::MathAppend(snippet) => {
+                    if self.inline_formula.is_some() {
+                        self.insert_math_snippet(&snippet);
+                        self.status = format!("Inserted math snippet {snippet}");
+                        continue;
+                    }
                     let path = self.selected.clone().unwrap_or_else(|| vec![0]);
                     let mut mutated = false;
                     if let Some(b) = self.block_mut(&path)
@@ -2181,13 +2314,17 @@ impl LatexApp {
                 Action::MathCas(provider) => {
                     let path = self.selected.clone().unwrap_or_else(|| vec![0]);
                     let expr = self
-                        .block(&path)
-                        .and_then(|b| {
-                            b.runs.iter().find_map(|r| match r {
-                                Inline::Formula { source } => {
-                                    Some(crate::math_render::clean_source(source))
-                                }
-                                _ => None,
+                        .inline_formula
+                        .as_ref()
+                        .map(|edit| crate::math_render::clean_source(&edit.text))
+                        .or_else(|| {
+                            self.block(&path).and_then(|b| {
+                                b.runs.iter().find_map(|r| match r {
+                                    Inline::Formula { source } => {
+                                        Some(crate::math_render::clean_source(source))
+                                    }
+                                    _ => None,
+                                })
                             })
                         })
                         .unwrap_or_else(|| "expr".to_string());
@@ -2579,18 +2716,25 @@ impl LatexApp {
                             _ => None,
                         });
                     if let Some(source) = source {
-                        self.formula_text = crate::math_render::clean_source(&source);
-                        self.math_label = source
-                            .split("\\label{")
-                            .nth(1)
-                            .and_then(|r| r.split('}').next())
-                            .unwrap_or("")
-                            .to_string();
-                        self.dialog = Some(DialogKind::EditFormula {
-                            path,
+                        if self.inline_formula.is_none() {
+                            self.push_undo();
+                        }
+                        let display = crate::math_render::is_display_source(&source);
+                        self.inline_formula = Some(InlineFormulaEdit {
+                            path: path.clone(),
+                            cell,
                             index,
-                            display: crate::math_render::is_display_source(&source),
+                            text: crate::math_render::clean_source(&source),
+                            original: source,
+                            display,
+                            focus_requested: true,
+                            had_focus: false,
+                            cursor: None,
                         });
+                        self.selected = Some(path);
+                        self.selected_cell = cell;
+                        self.dialog = None;
+                        self.status = "Editing math element".to_string();
                     }
                 }
                 Action::EditGraphics { path, cell, index } => {

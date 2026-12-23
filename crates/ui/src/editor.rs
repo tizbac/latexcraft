@@ -364,124 +364,226 @@ fn display_formula_only(block: &Block) -> Option<(usize, String)> {
     found
 }
 
-fn render_inline_editor(
+#[derive(Clone, Copy, Default)]
+struct MathEditOutcome {
+    changed: bool,
+    enter: bool,
+    escape: bool,
+    clicked_outside: bool,
+}
+
+/// Render an active math element directly inside the document flow (no floating window).
+/// The element shows a live typeset preview and an inline source field; it stays active
+/// even if keyboard focus moves away (for example when a math palette is clicked).
+fn render_math_element(
     ui: &mut Ui,
-    anchor: egui::Rect,
     edit: &mut InlineFormulaEdit,
     palette: &Palette,
-    commit: &mut Option<(
-        Vec<usize>,
-        Option<(usize, usize, usize)>,
-        usize,
-        String,
-        bool,
-    )>,
-    cancel: &mut bool,
-) {
-    let screen = ui.ctx().content_rect();
-    let width = 300.0_f32.min(screen.width() - 16.0).max(190.0);
-    let height = 108.0;
-    let mut x = anchor.left().clamp(
-        screen.left() + 8.0,
-        (screen.right() - width - 8.0).max(screen.left() + 8.0),
-    );
-    if !x.is_finite() {
-        x = screen.left() + 8.0;
-    }
-    let mut y = anchor.top();
-    if y + height > screen.bottom() - 8.0 {
-        y = (screen.bottom() - height - 8.0).max(screen.top() + 8.0);
-    }
-    y = y.max(screen.top() + 8.0);
-    egui::Area::new(ui.make_persistent_id(("inline-formula-editor", &edit.path, edit.index)))
-        .order(egui::Order::Foreground)
-        .fixed_pos(egui::pos2(x, y))
-        .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style())
-                .fill(palette.raised)
-                .stroke(Stroke::new(1.2, palette.accent))
-                .inner_margin(egui::Margin::same(6))
-                .show(ui, |ui| {
-                    ui.set_width(width - 12.0);
-                    let (card, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 54.0),
-                        egui::Sense::hover(),
+    base_size: f32,
+    display: bool,
+) -> MathEditOutcome {
+    let mut outcome = MathEditOutcome::default();
+    egui::Frame::new()
+        .fill(palette.raised)
+        .stroke(Stroke::new(1.2, palette.accent))
+        .corner_radius(egui::CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(6, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let cleaned = crate::math_render::clean_source(&edit.text);
+                let layout_result = crate::math_render::layout_cached(&edit.text);
+                let max_preview_w = if display { 460.0 } else { 220.0 };
+                let (preview_w, preview_h, scale) = match &layout_result {
+                    Ok(list) if !list.items.is_empty() => {
+                        let s = (base_size * 1.08).max(8.0);
+                        let w = (list.width * s).clamp(34.0, max_preview_w);
+                        let scale = if list.width * s > max_preview_w {
+                            max_preview_w / list.width.max(0.01)
+                        } else {
+                            s
+                        };
+                        let h = (list.total_height() * scale)
+                            .max(base_size * 1.45)
+                            .clamp(24.0, 180.0);
+                        (w.max(34.0), h, scale)
+                    }
+                    _ => (
+                        if cleaned.trim().is_empty() {
+                            74.0
+                        } else {
+                            96.0
+                        },
+                        (base_size * 1.5).max(26.0),
+                        base_size,
+                    ),
+                };
+                let (preview_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(preview_w, preview_h), egui::Sense::hover());
+                ui.painter().rect_filled(preview_rect, 2.0, palette.page);
+                ui.painter().rect_stroke(
+                    preview_rect,
+                    2.0,
+                    Stroke::new(1.0, palette.page_edge),
+                    egui::StrokeKind::Inside,
+                );
+                if cleaned.trim().is_empty() {
+                    ui.painter().text(
+                        preview_rect.center(),
+                        Align2::CENTER_CENTER,
+                        "Type math…",
+                        FontId::proportional(11.0),
+                        palette.faint,
                     );
-                    ui.painter().rect_filled(card, 3.0, palette.page);
-                    ui.painter().rect_stroke(
-                        card,
-                        3.0,
-                        Stroke::new(1.0, palette.page_edge),
-                        egui::StrokeKind::Inside,
-                    );
-                    let cleaned = crate::math_render::clean_source(&edit.text);
-                    if cleaned.trim().is_empty() {
-                        ui.painter().text(
-                            card.center(),
-                            Align2::CENTER_CENTER,
-                            "Type math…",
-                            FontId::proportional(11.5),
-                            palette.faint,
-                        );
-                    } else {
-                        match crate::math_render::layout_cached(&edit.text) {
-                            Ok(list) if !list.items.is_empty() => {
-                                let p = ui.painter().with_clip_rect(card);
-                                crate::math_render::paint_fitted(
-                                    &p,
-                                    card.shrink(4.0),
-                                    &list,
-                                    palette.text,
-                                    3.0,
-                                );
-                            }
-                            Err(err) => {
-                                ui.painter().text(
-                                    card.center(),
-                                    Align2::CENTER_CENTER,
-                                    format!("Error: {}", err.message),
-                                    FontId::proportional(10.5),
-                                    palette.bad,
-                                );
-                            }
-                            Ok(_) => {}
+                } else {
+                    match &layout_result {
+                        Ok(list) if !list.items.is_empty() => {
+                            let size = egui::vec2(list.width * scale, list.total_height() * scale);
+                            let origin = egui::pos2(
+                                preview_rect.left() + 4.0,
+                                preview_rect.center().y - size.y * 0.5,
+                            );
+                            crate::math_render::paint_at(
+                                &ui.painter().with_clip_rect(preview_rect.shrink(1.0)),
+                                origin,
+                                list,
+                                palette.text,
+                                scale,
+                            );
                         }
+                        Err(err) => {
+                            ui.painter().text(
+                                preview_rect.center(),
+                                Align2::CENTER_CENTER,
+                                format!("Error: {}", err.message),
+                                FontId::proportional(10.5),
+                                palette.bad,
+                            );
+                        }
+                        Ok(_) => {}
                     }
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut edit.text)
-                            .font(FontId::monospace(12.0))
-                            .desired_width(f32::INFINITY)
-                            .hint_text("x^2 + y^2 = z^2"),
-                    );
-                    if edit.focus_requested {
-                        resp.request_focus();
-                        edit.focus_requested = false;
-                    }
-                    if resp.has_focus() {
-                        edit.had_focus = true;
-                    }
-                    let enter =
-                        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-                    let esc =
-                        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-                    if esc {
-                        *cancel = true;
-                    } else if enter || (edit.had_focus && resp.lost_focus()) {
-                        *commit = Some((
-                            edit.path.clone(),
-                            edit.cell,
-                            edit.index,
-                            edit.text.trim().to_string(),
-                            edit.display,
-                        ));
-                    }
-                    ui.label(
-                        egui::RichText::new("Enter applies · Esc cancels · click outside applies")
-                            .size(9.5)
-                            .color(palette.faint),
-                    );
-                });
+                }
+
+                let old_text = edit.text.clone();
+                let char_width = (base_size * 0.62).max(6.5);
+                let desired = ((edit.text.chars().count() as f32 + 2.0) * char_width).clamp(
+                    if display { 140.0 } else { 64.0 },
+                    if display { 520.0 } else { 250.0 },
+                );
+                let id =
+                    ui.make_persistent_id(("inline_math_edit", &edit.path, edit.cell, edit.index));
+                let pending_focus = edit.focus_requested;
+                let pending_cursor = edit.cursor;
+                let mut output = egui::TextEdit::singleline(&mut edit.text)
+                    .id(id)
+                    .font(FontId::monospace((base_size * 0.92).max(10.0)))
+                    .desired_width(desired)
+                    .margin(egui::Margin::symmetric(4, 2))
+                    .hint_text("x^2 + y^2 = z^2")
+                    .show(ui);
+                if pending_focus {
+                    output.response.request_focus();
+                    let byte = pending_cursor
+                        .unwrap_or(edit.text.len())
+                        .min(edit.text.len());
+                    let byte = floor_boundary(&edit.text, byte);
+                    let char_idx = edit.text[..byte].chars().count();
+                    output
+                        .state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::one(
+                            egui::text::CCursor::new(char_idx),
+                        )));
+                    output.state.store(ui.ctx(), output.response.id);
+                    edit.focus_requested = false;
+                    edit.cursor = Some(byte);
+                } else if let Some(range) = output.cursor_range {
+                    let char_idx = range.primary.index.0;
+                    let byte = char_to_byte(&edit.text, char_idx);
+                    edit.cursor = Some(byte);
+                }
+                if output.response.has_focus() {
+                    edit.had_focus = true;
+                }
+                if edit.text != old_text {
+                    outcome.changed = true;
+                }
+                let can_keys = output.response.has_focus() || ui.memory(|m| m.focused().is_none());
+                if can_keys
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+                {
+                    outcome.enter = true;
+                }
+                if can_keys
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                {
+                    outcome.escape = true;
+                }
+            });
         });
+    outcome
+}
+
+fn merge_outcome(total: &mut MathEditOutcome, part: MathEditOutcome) {
+    total.changed |= part.changed;
+    total.enter |= part.enter;
+    total.escape |= part.escape;
+    total.clicked_outside |= part.clicked_outside;
+}
+
+/// Render a paragraph whose formula is currently active as an inline flow of static text
+/// segments and the live math element, directly in the page.
+fn render_math_flow_block(
+    ui: &mut Ui,
+    block: &Block,
+    active_index: usize,
+    edit: &mut InlineFormulaEdit,
+    palette: &Palette,
+    base_size: f32,
+    display_only: bool,
+) -> MathEditOutcome {
+    let mut outcome = MathEditOutcome::default();
+    if display_only {
+        ui.vertical_centered(|ui| {
+            let part = render_math_element(ui, edit, palette, base_size * 1.15, true);
+            merge_outcome(&mut outcome, part);
+        });
+        return outcome;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 4.0);
+        for (i, run) in block.runs.iter().enumerate() {
+            if i == active_index {
+                let part = render_math_element(ui, edit, palette, base_size, false);
+                merge_outcome(&mut outcome, part);
+                continue;
+            }
+            let text = run.display_text();
+            if text.is_empty() {
+                continue;
+            }
+            let fmt = run.fmt().cloned().unwrap_or_default();
+            for chunk in text.split_inclusive(' ') {
+                let mut rt = egui::RichText::new(chunk).size(base_size);
+                if fmt.bold() {
+                    rt = rt.strong();
+                }
+                if fmt.italic() {
+                    rt = rt.italics();
+                }
+                if fmt.typewriter() {
+                    rt = rt.monospace();
+                }
+                if fmt.underline() {
+                    rt = rt.underline();
+                }
+                let resp = ui.add(egui::Label::new(rt).sense(egui::Sense::click()));
+                if resp.clicked() {
+                    outcome.clicked_outside = true;
+                }
+            }
+        }
+    });
+    outcome
 }
 
 fn table_only(block: &Block) -> Option<usize> {
@@ -759,14 +861,11 @@ fn layout_block_text(
 impl LatexApp {
     pub(crate) fn editor(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let mut inline_edit = self.inline_formula.take();
-        let mut inline_commit: Option<(
-            Vec<usize>,
-            Option<(usize, usize, usize)>,
-            usize,
-            String,
-            bool,
-        )> = None;
-        let mut inline_cancel = false;
+        let mut commit_inline = false;
+        let mut cancel_inline = false;
+        let mut live_changed = false;
+        let mut focus_after_math: Option<Vec<usize>> = None;
+        let mut block_text_focused = false;
         let mut start_inline: Option<(
             Vec<usize>,
             Option<(usize, usize, usize)>,
@@ -823,6 +922,83 @@ impl LatexApp {
                                 ui.add_space(style.top_space);
                             }
 
+                            // The paragraph containing the active math element renders as
+                            // an inline flow with a real, in-document math widget (no popup).
+                            if inline_edit
+                                .as_ref()
+                                .is_some_and(|e| e.cell.is_none() && e.path == path)
+                            {
+                                let display_only = display_formula_only(&block).is_some()
+                                    || inline_edit.as_ref().is_some_and(|e| e.display);
+                                let palette = self.palette.clone();
+                                let out = if display_only {
+                                    ui.vertical_centered(|ui| {
+                                        ui.add_space(3.0);
+                                        let part = inline_edit
+                                            .as_mut()
+                                            .map(|edit| {
+                                                render_math_element(
+                                                    ui,
+                                                    edit,
+                                                    &palette,
+                                                    style.size * 1.15,
+                                                    true,
+                                                )
+                                            })
+                                            .unwrap_or_default();
+                                        ui.add_space(3.0);
+                                        part
+                                    })
+                                    .inner
+                                } else {
+                                    ui.horizontal(|ui| {
+                                        let sz = self.zoom / 100.0;
+                                        if depth > 0 || prefix.is_some() {
+                                            ui.add_space(
+                                                (depth as f32) * 22.0 * sz + style.indent,
+                                            );
+                                        }
+                                        if let Some(p) = &prefix {
+                                            ui.add_space(4.0 * sz);
+                                            ui.label(
+                                                egui::RichText::new(p)
+                                                    .size(style.size)
+                                                    .color(self.palette.muted),
+                                            );
+                                        }
+                                        inline_edit
+                                            .as_mut()
+                                            .map(|edit| {
+                                                render_math_flow_block(
+                                                    ui,
+                                                    &block,
+                                                    edit.index,
+                                                    edit,
+                                                    &palette,
+                                                    style.size,
+                                                    false,
+                                                )
+                                            })
+                                            .unwrap_or_default()
+                                    })
+                                    .inner
+                                };
+                                if out.changed {
+                                    live_changed = true;
+                                }
+                                if out.enter || out.clicked_outside {
+                                    commit_inline = true;
+                                    focus_after_math = Some(path.clone());
+                                }
+                                if out.escape {
+                                    cancel_inline = true;
+                                }
+                                if self.scroll_to.as_ref() == Some(&path) {
+                                    self.scroll_to = None;
+                                }
+                                continue;
+                            }
+
                             // A paragraph that is just a displayed equation renders as a
                             // standalone typeset equation on the page.
                             if let Some((run_index, source)) = display_formula_only(&block) {
@@ -833,19 +1009,8 @@ impl LatexApp {
                                     }
                                     let avail = (ui.available_width() - 12.0).max(80.0);
                                     let base_scale = style.size * 1.18;
-                                    let editing_this = inline_edit
-                                        .as_ref()
-                                        .is_some_and(|e| e.path == path && e.index == run_index);
-                                    let live_source = if editing_this {
-                                        inline_edit
-                                            .as_ref()
-                                            .map(|e| e.text.clone())
-                                            .unwrap_or_default()
-                                    } else {
-                                        source.clone()
-                                    };
                                     let layout_result =
-                                        crate::math_render::layout_cached(&live_source);
+                                        crate::math_render::layout_cached(&source);
                                     let height = match &layout_result {
                                         Ok(list) => {
                                             let s = (base_scale.min(
@@ -897,18 +1062,7 @@ impl LatexApp {
                                             );
                                         }
                                     }
-                                    if editing_this {
-                                        if let Some(edit) = inline_edit.as_mut() {
-                                            render_inline_editor(
-                                                ui,
-                                                rect,
-                                                edit,
-                                                &self.palette,
-                                                &mut inline_commit,
-                                                &mut inline_cancel,
-                                            );
-                                        }
-                                    } else if resp.clicked() {
+                                    if resp.clicked() {
                                         self.selected = Some(path.clone());
                                         self.selected_cell = None;
                                         self.dialog = None;
@@ -1027,6 +1181,46 @@ impl LatexApp {
                                                                 ui.set_width((cell_w - 12.0).max(40.0));
                                                                 ui.vertical(|ui| {
                                                                     for (bi, cell_block) in cell_blocks.iter_mut().enumerate() {
+                                                                        if inline_edit.as_ref().is_some_and(|e| {
+                                                                            e.path == path
+                                                                                && e.cell == Some((r, c, bi))
+                                                                        }) {
+                                                                            let base_size = style.size * 0.95;
+                                                                            let display_only = inline_edit
+                                                                                .as_ref()
+                                                                                .is_some_and(|e| e.display);
+                                                                            let out = inline_edit
+                                                                                .as_mut()
+                                                                                .map(|edit| {
+                                                                                    render_math_flow_block(
+                                                                                        ui,
+                                                                                        cell_block,
+                                                                                        edit.index,
+                                                                                        edit,
+                                                                                        &palette,
+                                                                                        base_size,
+                                                                                        display_only,
+                                                                                    )
+                                                                                })
+                                                                                .unwrap_or_default();
+                                                                            if out.changed {
+                                                                                live_changed = true;
+                                                                            }
+                                                                            if out.enter
+                                                                                || out.clicked_outside
+                                                                            {
+                                                                                commit_inline = true;
+                                                                                focus_after_math =
+                                                                                    Some(path.clone());
+                                                                            }
+                                                                            if out.escape {
+                                                                                cancel_inline = true;
+                                                                            }
+                                                                            table_focus = true;
+                                                                            focused_cell =
+                                                                                Some((r, c, bi));
+                                                                            continue;
+                                                                        }
                                                                         let spans = ui_spans(cell_block);
                                                                         let old_text = ui_text(cell_block);
                                                                         let mut text = old_text.clone();
@@ -1065,6 +1259,11 @@ impl LatexApp {
                                                                             table_focus = true;
                                                                             focused_cell = Some((r, c, bi));
                                                                         }
+                                                                        if resp.has_focus()
+                                                                            && inline_edit.is_some()
+                                                                        {
+                                                                            block_text_focused = true;
+                                                                        }
                                                                         let objects = block_objects(cell_block);
                                                                         let mut formula_rects: Vec<(usize, egui::Rect)> = Vec::new();
                                                                         let mut graphic_rects: Vec<(usize, egui::Rect)> = Vec::new();
@@ -1078,50 +1277,11 @@ impl LatexApp {
                                                                                         let run_index = *run_index;
                                                                                         let source = source.clone();
                                                                                         let (x, baseline, width_px) = (hit.x, hit.baseline, hit.width_px);
-                                                                                        let editing_this = inline_edit.as_ref().is_some_and(|e| {
-                                                                                            e.path == path
-                                                                                                && e.cell == Some((r, c, bi))
-                                                                                                && e.index == run_index
-                                                                                        });
-                                                                                        let live_source = if editing_this {
-                                                                                            inline_edit.as_ref().map(|e| e.text.clone()).unwrap_or_default()
-                                                                                        } else {
-                                                                                            source.clone()
-                                                                                        };
-                                                                                        let layout_result = crate::math_render::layout_cached(&live_source);
+                                                                                        let layout_result = crate::math_render::layout_cached(&source);
                                                                                         let placeholder_rect = egui::Rect::from_min_size(
                                                                                             egui::pos2(x, baseline - base_size),
                                                                                             egui::vec2(width_px.max(60.0), base_size * 1.45),
                                                                                         );
-                                                                                        if editing_this {
-                                                                                            let anchor = match &layout_result {
-                                                                                                Ok(list) if !list.items.is_empty() => {
-                                                                                                    let base_scale = base_size * 1.02;
-                                                                                                    let scale = if list.width * base_scale > width_px && width_px > 1.0 {
-                                                                                                        width_px / list.width.max(0.01)
-                                                                                                    } else {
-                                                                                                        base_scale
-                                                                                                    };
-                                                                                                    let origin = egui::pos2(x, baseline - list.height * scale);
-                                                                                                    layout_result_size(list, scale)
-                                                                                                        .map(|sz| egui::Rect::from_min_size(origin, sz))
-                                                                                                        .unwrap_or(placeholder_rect)
-                                                                                                }
-                                                                                                _ => placeholder_rect,
-                                                                                            };
-                                                                                            formula_rects.push((run_index, anchor));
-                                                                                            if let Some(edit) = inline_edit.as_mut() {
-                                                                                                render_inline_editor(
-                                                                                                    ui,
-                                                                                                    anchor,
-                                                                                                    edit,
-                                                                                                    &palette,
-                                                                                                    &mut inline_commit,
-                                                                                                    &mut inline_cancel,
-                                                                                                );
-                                                                                            }
-                                                                                            continue;
-                                                                                        }
                                                                                         match layout_result {
                                                                                             Ok(list) if !list.items.is_empty() => {
                                                                                                 let base_scale = base_size * 1.02;
@@ -1205,21 +1365,14 @@ impl LatexApp {
                                                                                         _ => None,
                                                                                     })
                                                                                 {
-                                                                                    let editing_this = inline_edit.as_ref().is_some_and(|e| {
-                                                                                        e.path == path
-                                                                                            && e.cell == Some((r, c, bi))
-                                                                                            && e.index == *run_index
-                                                                                    });
-                                                                                    if !editing_this {
-                                                                                        start_inline = Some((
-                                                                                            path.clone(),
-                                                                                            Some((r, c, bi)),
-                                                                                            idx,
-                                                                                            crate::math_render::clean_source(&source),
-                                                                                            crate::math_render::is_display_source(&source),
-                                                                                        ));
-                                                                                        handled = true;
-                                                                                    }
+                                                                                    start_inline = Some((
+                                                                                        path.clone(),
+                                                                                        Some((r, c, bi)),
+                                                                                        idx,
+                                                                                        crate::math_render::clean_source(&source),
+                                                                                        crate::math_render::is_display_source(&source),
+                                                                                    ));
+                                                                                    handled = true;
                                                                                 }
                                                                                 if !handled
                                                                                     && let Some((run_index, _)) = graphic_rects
@@ -2083,20 +2236,8 @@ impl LatexApp {
                                                 let source = source.clone();
                                                 let (x, baseline, width_px) =
                                                     (hit.x, hit.baseline, hit.width_px);
-                                                let editing_this =
-                                                    inline_edit.as_ref().is_some_and(|e| {
-                                                        e.path == path && e.index == run_index
-                                                    });
-                                                let live_source = if editing_this {
-                                                    inline_edit
-                                                        .as_ref()
-                                                        .map(|e| e.text.clone())
-                                                        .unwrap_or_default()
-                                                } else {
-                                                    source.clone()
-                                                };
                                                 let layout_result =
-                                                    crate::math_render::layout_cached(&live_source);
+                                                    crate::math_render::layout_cached(&source);
                                                 let placeholder_rect = egui::Rect::from_min_size(
                                                     egui::pos2(x, baseline - style.size),
                                                     egui::vec2(
@@ -2104,45 +2245,6 @@ impl LatexApp {
                                                         style.size * 1.45,
                                                     ),
                                                 );
-                                                if editing_this {
-                                                    let anchor = match &layout_result {
-                                                        Ok(list) if !list.items.is_empty() => {
-                                                            let base_scale = style.size * 1.02;
-                                                            let scale = if list.width * base_scale
-                                                                > width_px
-                                                                && width_px > 1.0
-                                                            {
-                                                                width_px / list.width.max(0.01)
-                                                            } else {
-                                                                base_scale
-                                                            };
-                                                            let origin = egui::pos2(
-                                                                x,
-                                                                baseline - list.height * scale,
-                                                            );
-                                                            layout_result_size(list, scale)
-                                                                .map(|sz| {
-                                                                    egui::Rect::from_min_size(
-                                                                        origin, sz,
-                                                                    )
-                                                                })
-                                                                .unwrap_or(placeholder_rect)
-                                                        }
-                                                        _ => placeholder_rect,
-                                                    };
-                                                    formula_rects.push((run_index, anchor));
-                                                    if let Some(edit) = inline_edit.as_mut() {
-                                                        render_inline_editor(
-                                                            ui,
-                                                            anchor,
-                                                            edit,
-                                                            &self.palette,
-                                                            &mut inline_commit,
-                                                            &mut inline_cancel,
-                                                        );
-                                                    }
-                                                    continue;
-                                                }
                                                 match layout_result {
                                                     Ok(list) if !list.items.is_empty() => {
                                                         let base_scale = style.size * 1.02;
@@ -2216,6 +2318,9 @@ impl LatexApp {
                                     }
                                 }
                                 if resp.has_focus() {
+                                    if inline_edit.is_some() {
+                                        block_text_focused = true;
+                                    }
                                     if self.focus_prev.as_ref() != Some(&path) {
                                         self.push_undo();
                                         self.focus_prev = Some(path.clone());
@@ -2252,22 +2357,17 @@ impl LatexApp {
                                             .iter()
                                             .find(|(_, r)| r.expand(3.0).contains(pointer))
                                         {
-                                            let editing_this =
-                                                inline_edit.as_ref().is_some_and(|e| {
-                                                    e.path == path && e.index == *run_index
-                                                });
-                                            if !editing_this
-                                                && let Some((idx, source)) =
-                                                    block.runs.iter().enumerate().find_map(
-                                                        |(i, r)| match r {
-                                                            Inline::Formula { source }
-                                                                if i == *run_index =>
-                                                            {
-                                                                Some((i, source.clone()))
-                                                            }
-                                                            _ => None,
-                                                        },
-                                                    )
+                                            if let Some((idx, source)) =
+                                                block.runs.iter().enumerate().find_map(
+                                                    |(i, r)| match r {
+                                                        Inline::Formula { source }
+                                                            if i == *run_index =>
+                                                        {
+                                                            Some((i, source.clone()))
+                                                        }
+                                                        _ => None,
+                                                    },
+                                                )
                                             {
                                                 start_inline = Some((
                                                     path.clone(),
@@ -2321,44 +2421,18 @@ impl LatexApp {
                 });
             });
 
-        if let Some((path, cell, index, text, display)) = inline_commit {
-            let inner = crate::math_render::clean_source(&text);
-            if !inner.is_empty() {
-                let source = if display {
-                    format!("\\[\n{inner}\n\\]")
-                } else {
-                    format!("${inner}$")
-                };
-                self.push_undo();
-                if let Some(b) = self.formula_block_mut(&path, cell) {
-                    if let Some(Inline::Formula { source: slot }) = b.runs.get_mut(index) {
-                        *slot = source;
-                    }
-                }
-                if let Some(top) = self.block(&path).cloned() {
-                    let t = ui_text(&top);
-                    self.edit_buf.insert(path.clone(), t);
-                }
-                self.dirty = true;
-                self.status = "Formula updated".to_string();
-            } else if let Some(edit) = inline_edit.as_ref()
-                && edit.original.trim() == "$ $"
-            {
-                self.push_undo();
-                if let Some(b) = self.formula_block_mut(&path, cell) {
-                    if index < b.runs.len() {
-                        b.runs.remove(index);
-                    }
-                }
-                if let Some(top) = self.block(&path).cloned() {
-                    let t = ui_text(&top);
-                    self.edit_buf.insert(path.clone(), t);
-                }
-                self.dirty = true;
+        if live_changed && let Some(edit) = inline_edit.clone() {
+            self.apply_inline_formula_text(&edit);
+        }
+        if cancel_inline {
+            if let Some(edit) = inline_edit.take() {
+                focus_after_math.get_or_insert_with(|| edit.path.clone());
+                self.cancel_inline_formula_edit(&edit);
             }
-            inline_edit = None;
-        } else if inline_cancel {
-            inline_edit = None;
+        } else if commit_inline || block_text_focused || start_inline.is_some() {
+            if let Some(edit) = inline_edit.take() {
+                self.commit_inline_formula_edit(edit);
+            }
         }
         if let Some((path, cell, index, text, display)) = start_inline {
             if inline_edit.is_none() {
@@ -2369,6 +2443,7 @@ impl LatexApp {
                         _ => None,
                     })
                     .unwrap_or_default();
+                self.push_undo();
                 inline_edit = Some(InlineFormulaEdit {
                     path,
                     cell,
@@ -2378,8 +2453,15 @@ impl LatexApp {
                     display,
                     focus_requested: true,
                     had_focus: false,
+                    cursor: None,
                 });
             }
+        }
+        if let Some(path) = focus_after_math {
+            self.selected = Some(path.clone());
+            self.focus_request = Some(path);
+            self.focus_prev = None;
+            self.selection_range = None;
         }
         self.inline_formula = inline_edit;
     }
@@ -2457,6 +2539,51 @@ impl LatexApp {
         self.status = "New paragraph".to_string();
     }
 
+    pub(crate) fn commit_inline_formula_edit(&mut self, edit: InlineFormulaEdit) {
+        let inner = crate::math_render::clean_source(&edit.text);
+        if inner.trim().is_empty() {
+            if let Some(b) = self.formula_block_mut(&edit.path, edit.cell)
+                && edit.index < b.runs.len()
+            {
+                b.runs.remove(edit.index);
+            }
+            if let Some(top) = self.block(&edit.path).cloned() {
+                let t = ui_text(&top);
+                self.edit_buf.insert(edit.path.clone(), t);
+            }
+            self.dirty = true;
+        } else {
+            self.apply_inline_formula_text(&edit);
+        }
+        self.selected = Some(edit.path);
+        self.selected_cell = edit.cell;
+        self.focus_prev = None;
+        self.status = "Math formula updated".to_string();
+    }
+
+    pub(crate) fn cancel_inline_formula_edit(&mut self, edit: &InlineFormulaEdit) {
+        let orig = edit.original.trim();
+        if orig == "$ $" || orig == "\\[\n\n\\]" || orig.is_empty() {
+            if let Some(b) = self.formula_block_mut(&edit.path, edit.cell)
+                && edit.index < b.runs.len()
+            {
+                b.runs.remove(edit.index);
+            }
+        } else if let Some(b) = self.formula_block_mut(&edit.path, edit.cell)
+            && let Some(Inline::Formula { source }) = b.runs.get_mut(edit.index)
+        {
+            *source = edit.original.clone();
+        }
+        if let Some(top) = self.block(&edit.path).cloned() {
+            let t = ui_text(&top);
+            self.edit_buf.insert(edit.path.clone(), t);
+        }
+        self.dirty = true;
+        self.focus_prev = None;
+        self.selected = Some(edit.path.clone());
+        self.selected_cell = edit.cell;
+    }
+
     pub(crate) fn start_inline_formula(&mut self, display: bool) {
         // A focused table cell receives its own inline formula.
         if let Some(cell) = self.selected_cell {
@@ -2492,6 +2619,7 @@ impl LatexApp {
                     display,
                     focus_requested: true,
                     had_focus: false,
+                    cursor: None,
                 });
                 self.status = if display {
                     "Type a displayed formula".to_string()
@@ -2525,6 +2653,7 @@ impl LatexApp {
                 display: true,
                 focus_requested: true,
                 had_focus: false,
+                cursor: None,
             });
             self.status = "Type a displayed formula".to_string();
             return;
@@ -2624,6 +2753,7 @@ impl LatexApp {
             display: false,
             focus_requested: true,
             had_focus: false,
+            cursor: None,
         });
         self.status = "Type an inline formula".to_string();
     }
