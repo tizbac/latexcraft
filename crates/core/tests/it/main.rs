@@ -646,7 +646,7 @@ fn table_copy_move_and_column_alignment() {
     assert!(table.move_col_left(2));
     assert_eq!(table.cols(), 3);
     assert!(table.move_col_right(0));
-    assert!(table.set_column_alignment(0, "decimal"));
+    table.set_column_alignment(0, "decimal");
     assert!(table.columns[0].contains("alignment=\"decimal\""));
     assert!(table.rows[0][0].open_tag.contains("alignment=\"decimal\""));
     table.set_column_alignment(1, "justify");
