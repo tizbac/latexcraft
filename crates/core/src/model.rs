@@ -1489,12 +1489,12 @@ impl Table {
             })
             .collect();
         self.rows.insert(at, row);
-        if self.row_tags.len() < self.rows.len() {
-            self.row_tags.resize(self.rows.len(), "<row>".to_string());
-        } else {
+        if self.row_tags.len() < self.rows.len() - 1 {
             self.row_tags
-                .insert(at.min(self.row_tags.len()), "<row>".to_string());
+                .resize(self.rows.len() - 1, "<row>".to_string());
         }
+        self.row_tags
+            .insert(at.min(self.row_tags.len()), "<row>".to_string());
         self.sync_tags();
     }
 
@@ -1565,8 +1565,9 @@ impl Table {
             .cloned()
             .unwrap_or_else(|| "<row>".to_string());
         self.rows.insert(insert_at, row);
-        if self.row_tags.len() < self.rows.len() {
-            self.row_tags.resize(self.rows.len(), "<row>".to_string());
+        if self.row_tags.len() < self.rows.len() - 1 {
+            self.row_tags
+                .resize(self.rows.len() - 1, "<row>".to_string());
         }
         self.row_tags
             .insert(insert_at.min(self.row_tags.len()), tag);

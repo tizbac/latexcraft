@@ -677,7 +677,24 @@ fn blocks_docbook(blocks: &[Block]) -> String {
 /// Export the document as DocBook 5 XML.
 pub fn export_docbook(doc: &Document) -> String {
     let title = xml_escape(&doc_title(doc));
-    let body = blocks_docbook(&doc.blocks);
+    let mut body = blocks_docbook(&doc.blocks);
+    let table_output = doc
+        .header
+        .get("docbook_table_output")
+        .unwrap_or_else(|| "0".to_string());
+    if table_output.trim() != "1" {
+        // LyX's default (0) is the HTML table vocabulary; 1 selects CALS tables.
+        body = body
+            .replace("<informaltable><tgroup><tbody>", "<informaltable><tbody>")
+            .replace(
+                "</tbody></tgroup></informaltable>",
+                "</tbody></informaltable>",
+            )
+            .replace("<row>", "<tr>")
+            .replace("</row>", "</tr>")
+            .replace("<entry>", "<td>")
+            .replace("</entry>", "</td>");
+    }
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<article xmlns=\"http://docbook.org/ns/docbook\" xmlns:xl=\"http://www.w3.org/1999/xlink\" version=\"5.0\">\n<info><title>{title}</title></info>\n{body}\n</article>\n"
     )

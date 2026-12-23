@@ -7070,7 +7070,7 @@ impl LatexApp {
                                 .hint_text("#1 + #2"),
                         );
                         ui.label(
-                            RichText::new("Inserts a LyX-compatible FormulaMacro inset; its definition is emitted to the LaTeX preamble.")
+                            RichText::new("Inserts a LaTeXCraft-compatible formula macro inset; its definition is emitted to the LaTeX preamble.")
                                 .small()
                                 .color(self.palette.muted),
                         );

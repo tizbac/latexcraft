@@ -137,7 +137,7 @@ an inset or select an inline item for inset-specific edit/copy/delete actions.
 const ADDITIONAL: &str = r#"LaTeXCraft Additional Features
 
 Spaces and line breaks
-Insert > Space offers all LyX-compatible space kinds including protected spaces,
+Insert > Space offers all LaTeXCraft-compatible space kinds including protected spaces,
 thin/medium/thick spaces, en/em quads, negative spaces, custom horizontal space,
 \hspace*{\fill} and line breaks. Insert > Newline, Protected Space, Vertical Space,
 Horizontal Line, Phantom and Page Break cover the remaining spacing insets.
@@ -192,7 +192,7 @@ including an IPA category.
 const EMBEDDED_OBJECTS: &str = r#"LaTeXCraft Embedded Objects
 
 Footnotes, marginal notes and notes
-Insert > Footnote, Marginal Note, Note, Comment and Greyed Out insert LyX-compatible
+Insert > Footnote, Marginal Note, Note, Comment and Greyed Out insert LaTeXCraft-compatible
 note insets. Footnotes and marginal notes export to \footnote and \marginpar; comments
 export to a comment environment and greyed-out notes to gray text. Double-click a note
 to edit its contents in the inset editor.
