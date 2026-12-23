@@ -553,7 +553,7 @@ fn render_math_flow_block(
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 4.0);
         for (i, run) in block.runs.iter().enumerate() {
             if i == active_index {
-                let part = render_math_element(ui, edit, palette, base_size, false);
+                let part = render_math_element(ui, edit, palette, base_size, edit.display);
                 merge_outcome(&mut outcome, part);
                 continue;
             }
@@ -928,8 +928,7 @@ impl LatexApp {
                                 .as_ref()
                                 .is_some_and(|e| e.cell.is_none() && e.path == path)
                             {
-                                let display_only = display_formula_only(&block).is_some()
-                                    || inline_edit.as_ref().is_some_and(|e| e.display);
+                                let display_only = display_formula_only(&block).is_some();
                                 let palette = self.palette.clone();
                                 let out = if display_only {
                                     ui.vertical_centered(|ui| {
@@ -969,6 +968,7 @@ impl LatexApp {
                                         inline_edit
                                             .as_mut()
                                             .map(|edit| {
+                                                let _ = &edit.display;
                                                 render_math_flow_block(
                                                     ui,
                                                     &block,
@@ -1186,9 +1186,8 @@ impl LatexApp {
                                                                                 && e.cell == Some((r, c, bi))
                                                                         }) {
                                                                             let base_size = style.size * 0.95;
-                                                                            let display_only = inline_edit
-                                                                                .as_ref()
-                                                                                .is_some_and(|e| e.display);
+                                                                            let display_only = display_formula_only(cell_block)
+                                                                                .is_some();
                                                                             let out = inline_edit
                                                                                 .as_mut()
                                                                                 .map(|edit| {
