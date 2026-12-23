@@ -656,3 +656,42 @@ fn table_copy_move_and_column_alignment() {
     let tex = export_latex(&doc);
     assert!(tex.contains("r@{.}l"), "{tex}");
 }
+
+#[test]
+fn paragraph_settings_and_language_exports() {
+    let mut doc = Document::new();
+    doc.blocks.clear();
+    let mut p = Block::new("Standard");
+    let mut fmt = CharFmt::default();
+    fmt.lang = "italian".into();
+    p.runs.push(Inline::Text {
+        text: "Ciao".into(),
+        fmt,
+    });
+    p.props.push("\\noindent".into());
+    p.props.push("\\paragraph_spacing onehalf".into());
+    p.props.push("\\labelwidthstring \"2cm\"".into());
+    doc.blocks.push(p);
+    let tex = export_latex(&doc);
+    assert!(
+        tex.contains("\\noindent \\foreignlanguage{italian}{Ciao}"),
+        "{tex}"
+    );
+    assert!(tex.contains("\\setstretch{1.25}"), "{tex}");
+    assert!(tex.contains("\\usepackage{setspace}"), "{tex}");
+    // .lyx round-trip of paragraph directives.
+    let back = parse_lyx(&write_lyx(&doc)).expect("parse");
+    assert!(
+        back.blocks[0]
+            .props
+            .iter()
+            .any(|p| p.contains("paragraph_spacing onehalf"))
+    );
+    assert!(
+        back.blocks[0]
+            .props
+            .iter()
+            .any(|p| p.trim() == "\\noindent")
+    );
+    assert_eq!(back.blocks[0].labelwidth.as_deref(), Some("2cm"));
+}

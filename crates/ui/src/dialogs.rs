@@ -167,6 +167,35 @@ fn trim_number(value: f32) -> String {
 }
 
 impl LatexApp {
+    pub(crate) fn text_properties_from_fields(&self) -> CharFmt {
+        let mut fmt = CharFmt::default();
+        fmt.family = match self.text_family.as_str() {
+            "roman" | "sans" | "typewriter" => self.text_family.clone(),
+            _ => "default".to_string(),
+        };
+        fmt.series = match self.text_series.as_str() {
+            "bold" => "bold".to_string(),
+            _ => "default".to_string(),
+        };
+        fmt.shape = match self.text_shape.as_str() {
+            "italic" | "slanted" | "smallcaps" | "up" => self.text_shape.clone(),
+            _ => "default".to_string(),
+        };
+        fmt.size = match self.text_size.as_str() {
+            "tiny" | "scriptsize" | "footnotesize" | "small" | "normal" | "large" | "larger"
+            | "largest" | "huge" | "giant" => self.text_size.clone(),
+            _ => "default".to_string(),
+        };
+        fmt.color = self.text_color.trim().to_string();
+        fmt.emph = self.text_emph;
+        fmt.noun = self.text_noun;
+        fmt.bar = if self.text_underline { "under" } else { "no" }.to_string();
+        fmt.strikeout = self.text_strikeout;
+        fmt.lang = self.text_language.trim().to_string();
+        fmt.nospellcheck = self.text_nospellcheck;
+        fmt
+    }
+
     pub(crate) fn open_dialog(&mut self, kind: DialogKind) {
         if let DialogKind::Formula { display } = kind {
             self.start_inline_formula(display);
@@ -260,9 +289,47 @@ impl LatexApp {
                 self.text_noun = fmt.noun;
                 self.text_underline = fmt.underline();
                 self.text_strikeout = fmt.strikeout;
+                self.text_language = fmt.lang.clone();
+                self.text_nospellcheck = fmt.nospellcheck;
+                self.text_apply_immediate = false;
             }
-            DialogKind::Note { .. } => self.note_text.clear(),
-            DialogKind::TexCode => self.tex_code.clear(),
+            DialogKind::Paragraph => {
+                if let Some(b) = self.selected_block().cloned() {
+                    self.para_align = match b.align {
+                        crate::Align::Left => "left",
+                        crate::Align::Center => "center",
+                        crate::Align::Right => "right",
+                        crate::Align::Default => "default",
+                    }
+                    .to_string();
+                    let spacing_line = b
+                        .props
+                        .iter()
+                        .find_map(|p| p.trim().strip_prefix("\\paragraph_spacing "));
+                    self.para_line_spacing = "default".to_string();
+                    self.para_spacing_value.clear();
+                    if let Some(v) = spacing_line {
+                        let v = v.trim();
+                        match v {
+                            "single" | "onehalf" | "double" | "other" => {
+                                self.para_line_spacing = v.to_string();
+                            }
+                            _ => {
+                                self.para_line_spacing = "custom".to_string();
+                                self.para_spacing_value = v.to_string();
+                            }
+                        }
+                    }
+                    self.para_label_width = b.labelwidth.clone().unwrap_or_default();
+                    self.para_noindent = b.props.iter().any(|p| p.trim() == "\\noindent");
+                } else {
+                    self.para_align = "default".to_string();
+                    self.para_line_spacing = "default".to_string();
+                    self.para_spacing_value.clear();
+                    self.para_label_width.clear();
+                    self.para_noindent = false;
+                }
+            }
             DialogKind::DocumentSettings => {
                 self.settings_class = self.doc.header.textclass();
                 self.settings_language = self.doc.header.language();
@@ -858,30 +925,71 @@ impl LatexApp {
                 self.status = "Horizontal line inserted".to_string();
             }
             DialogKind::TextProperties => {
-                let mut fmt = CharFmt::default();
-                fmt.family = match self.text_family.as_str() {
-                    "roman" | "sans" | "typewriter" => self.text_family.clone(),
-                    _ => "default".to_string(),
-                };
-                fmt.series = match self.text_series.as_str() {
-                    "bold" => "bold".to_string(),
-                    _ => "default".to_string(),
-                };
-                fmt.shape = match self.text_shape.as_str() {
-                    "italic" | "slanted" | "smallcaps" | "up" => self.text_shape.clone(),
-                    _ => "default".to_string(),
-                };
-                fmt.size = match self.text_size.as_str() {
-                    "tiny" | "scriptsize" | "footnotesize" | "small" | "normal" | "large"
-                    | "larger" | "largest" | "huge" | "giant" => self.text_size.clone(),
-                    _ => "default".to_string(),
-                };
-                fmt.color = self.text_color.trim().to_string();
-                fmt.emph = self.text_emph;
-                fmt.noun = self.text_noun;
-                fmt.bar = if self.text_underline { "under" } else { "no" }.to_string();
-                fmt.strikeout = self.text_strikeout;
+                let fmt = self.text_properties_from_fields();
                 self.apply_char_fmt(&fmt);
+            }
+            DialogKind::Paragraph => {
+                let Some(path) = self.selected.clone() else {
+                    return;
+                };
+                self.push_undo();
+                let align = match self.para_align.as_str() {
+                    "left" => crate::Align::Left,
+                    "center" => crate::Align::Center,
+                    "right" => crate::Align::Right,
+                    _ => crate::Align::Default,
+                };
+                let spacing = if self.para_line_spacing == "custom" {
+                    let v = self.para_spacing_value.trim();
+                    if v.is_empty() {
+                        None
+                    } else {
+                        Some(v.to_string())
+                    }
+                } else {
+                    match self.para_line_spacing.as_str() {
+                        "single" | "onehalf" | "double" | "other" => {
+                            Some(self.para_line_spacing.clone())
+                        }
+                        _ => None,
+                    }
+                };
+                let label_width = self.para_label_width.trim().to_string();
+                let noindent = self.para_noindent;
+                if let Some(b) = self.block_mut(&path) {
+                    b.align = align;
+                    b.props.retain(|p| {
+                        let t = p.trim_start();
+                        !(t.starts_with("\\align")
+                            || t.starts_with("\\paragraph_spacing")
+                            || t.starts_with("\\labelwidthstring")
+                            || t.trim() == "\\noindent")
+                    });
+                    if let Some(v) = align.as_lyx() {
+                        b.props.push(format!("\\align {v}"));
+                    }
+                    if let Some(sp) = spacing {
+                        b.props.push(format!("\\paragraph_spacing {sp}"));
+                    }
+                    if label_width.is_empty() {
+                        b.labelwidth = None;
+                    } else {
+                        b.labelwidth = Some(label_width.clone());
+                        b.props.push(format!(
+                            "\\labelwidthstring \"{}\"",
+                            label_width.replace('"', "\\\"")
+                        ));
+                    }
+                    if noindent {
+                        b.props.push("\\noindent".to_string());
+                    }
+                }
+                if let Some(top) = self.block(&path).cloned() {
+                    let text = crate::editor::ui_text(&top);
+                    self.edit_buf.insert(path, text);
+                }
+                self.dirty = true;
+                self.status = "Paragraph settings updated".to_string();
             }
             DialogKind::DocumentSettings => {
                 let class = self.settings_class.trim().to_string();
@@ -1154,6 +1262,7 @@ impl LatexApp {
             DialogKind::Index => "Insert Index Entry",
             DialogKind::Nomenclature => "Insert Nomenclature Entry",
             DialogKind::TextProperties => "Text Properties",
+            DialogKind::Paragraph => "Paragraph Settings",
             DialogKind::Space => "Insert Space",
             DialogKind::Box => "Insert Box",
             DialogKind::Float => "Insert Float",
@@ -2541,6 +2650,7 @@ impl LatexApp {
                         });
                     }
                     DialogKind::TextProperties => {
+                        let mut changed = false;
                         ui.label("Apply to the selected text, or the word at the caret:");
                         ui.separator();
                         egui::Grid::new("text_props_grid")
@@ -2557,6 +2667,7 @@ impl LatexApp {
                                                 .clicked()
                                             {
                                                 self.text_family = v.to_string();
+                                                changed = true;
                                             }
                                         }
                                     });
@@ -2571,6 +2682,7 @@ impl LatexApp {
                                                 .clicked()
                                             {
                                                 self.text_series = v.to_string();
+                                                changed = true;
                                             }
                                         }
                                     });
@@ -2585,6 +2697,7 @@ impl LatexApp {
                                                 .clicked()
                                             {
                                                 self.text_shape = v.to_string();
+                                                changed = true;
                                             }
                                         }
                                     });
@@ -2603,24 +2716,133 @@ impl LatexApp {
                                                 .clicked()
                                             {
                                                 self.text_size = v.to_string();
+                                                changed = true;
                                             }
                                         }
                                     });
                                 ui.end_row();
                                 ui.label("Color");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.text_color)
-                                        .desired_width(140.0)
-                                        .hint_text("red, blue, #008000"),
-                                );
+                                changed |= ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut self.text_color)
+                                            .desired_width(140.0)
+                                            .hint_text("red, blue, #008000"),
+                                    )
+                                    .changed();
+                                ui.end_row();
+                                ui.label("Language");
+                                changed |= ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut self.text_language)
+                                            .desired_width(140.0)
+                                            .hint_text("default, english, italian…"),
+                                    )
+                                    .changed();
                                 ui.end_row();
                             });
                         ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(&mut self.text_emph, "Emphasis");
-                            ui.checkbox(&mut self.text_noun, "Noun");
-                            ui.checkbox(&mut self.text_underline, "Underline");
-                            ui.checkbox(&mut self.text_strikeout, "Strikeout");
+                            changed |= ui.checkbox(&mut self.text_emph, "Emphasis").changed();
+                            changed |= ui.checkbox(&mut self.text_noun, "Noun").changed();
+                            changed |= ui.checkbox(&mut self.text_underline, "Underline").changed();
+                            changed |= ui.checkbox(&mut self.text_strikeout, "Strikeout").changed();
+                            changed |= ui
+                                .checkbox(&mut self.text_nospellcheck, "Exclude from Spellchecking")
+                                .changed();
                         });
+                        ui.checkbox(
+                            &mut self.text_apply_immediate,
+                            "Apply changes immediately",
+                        );
+                        if self.text_apply_immediate && changed {
+                            let fmt = self.text_properties_from_fields();
+                            self.apply_char_fmt(&fmt);
+                        }
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Paragraph => {
+                        ui.label("Paragraph alignment and spacing:");
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label("Alignment:");
+                            egui::ComboBox::from_id_salt("para_align_combo")
+                                .selected_text(match self.para_align.as_str() {
+                                    "left" => "Left",
+                                    "center" => "Center",
+                                    "right" => "Right",
+                                    "justify" => "Justified",
+                                    _ => "Paragraph's Default",
+                                })
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in [
+                                        ("default", "Paragraph's Default"),
+                                        ("justify", "Justified"),
+                                        ("left", "Left"),
+                                        ("center", "Center"),
+                                        ("right", "Right"),
+                                    ] {
+                                        if ui
+                                            .selectable_label(self.para_align == value, label)
+                                            .clicked()
+                                        {
+                                            self.para_align = value.to_string();
+                                        }
+                                    }
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Line spacing:");
+                            egui::ComboBox::from_id_salt("para_spacing_combo")
+                                .selected_text(match self.para_line_spacing.as_str() {
+                                    "single" => "Single",
+                                    "onehalf" => "1.5",
+                                    "double" => "Double",
+                                    "custom" => "Custom",
+                                    _ => "Default",
+                                })
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in [
+                                        ("default", "Default"),
+                                        ("single", "Single"),
+                                        ("onehalf", "1.5"),
+                                        ("double", "Double"),
+                                        ("custom", "Custom"),
+                                    ] {
+                                        if ui
+                                            .selectable_label(
+                                                self.para_line_spacing == value,
+                                                label,
+                                            )
+                                            .clicked()
+                                        {
+                                            self.para_line_spacing = value.to_string();
+                                        }
+                                    }
+                                });
+                            if self.para_line_spacing == "custom" {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.para_spacing_value)
+                                        .desired_width(80.0)
+                                        .hint_text("1.25"),
+                                );
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Label width:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.para_label_width)
+                                    .desired_width(180.0)
+                                    .hint_text("empty = layout default"),
+                            );
+                        });
+                        ui.checkbox(&mut self.para_noindent, "Do not indent paragraph");
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {

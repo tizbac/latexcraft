@@ -371,9 +371,27 @@ impl Exporter {
     }
 
     fn block(&mut self, b: &Block) {
-        let text = self.block_text(b);
+        let mut text = self.block_text(b);
         if text.trim().is_empty() {
             return;
+        }
+        if b.props.iter().any(|p| p.trim() == "\\noindent")
+            && matches!(b.layout.as_str(), "Standard" | "Plain Layout")
+        {
+            text = format!("\\noindent {}", text.trim_start());
+        }
+        let spacing = b
+            .props
+            .iter()
+            .find_map(|p| p.trim().strip_prefix("\\paragraph_spacing ").map(str::trim))
+            .unwrap_or("");
+        if !matches!(spacing, "" | "single" | "default") {
+            let factor = match spacing {
+                "onehalf" => "1.25",
+                "double" => "1.667",
+                other => other,
+            };
+            text = format!("{{\\setstretch{{{factor}}}\n{}\n}}\n\n", text.trim_end());
         }
         let wrapped = match b.align {
             Align::Center => format!(
@@ -653,6 +671,9 @@ impl Exporter {
             }
             _ => {}
         }
+        if self.body.contains("\\setstretch") && !out.contains("\\usepackage{setspace}") {
+            out.push_str("\\usepackage{setspace}\n");
+        }
         if self.non_tex_fonts {
             out.push_str("\\usepackage{fontspec}\n");
         } else {
@@ -864,6 +885,10 @@ fn apply_fmt(fmt: &CharFmt, content: &str, ex: &mut Exporter) -> String {
         } else {
             out = format!("\\textcolor{{black}}{{{out}}}");
         }
+    }
+    let lang = fmt.lang.trim();
+    if !lang.is_empty() && !matches!(lang, "default" | "english" | "english (USA)") {
+        out = format!("\\foreignlanguage{{{lang}}}{{{out}}}");
     }
     out
 }

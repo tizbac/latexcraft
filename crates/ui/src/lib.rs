@@ -146,6 +146,7 @@ pub enum DialogKind {
     Phantom,
     Line,
     TextProperties,
+    Paragraph,
     UnsavedChanges {
         action: UnsavedAction,
     },
@@ -355,6 +356,14 @@ pub struct LatexApp {
     pub text_noun: bool,
     pub text_underline: bool,
     pub text_strikeout: bool,
+    pub text_language: String,
+    pub text_nospellcheck: bool,
+    pub text_apply_immediate: bool,
+    pub para_align: String,
+    pub para_line_spacing: String,
+    pub para_spacing_value: String,
+    pub para_label_width: String,
+    pub para_noindent: bool,
     pub tex_code: String,
     pub note_text: String,
     pub table_rows: usize,
@@ -499,6 +508,14 @@ impl LatexApp {
             text_noun: false,
             text_underline: false,
             text_strikeout: false,
+            text_language: String::new(),
+            text_nospellcheck: false,
+            text_apply_immediate: false,
+            para_align: "default".to_string(),
+            para_line_spacing: "default".to_string(),
+            para_spacing_value: String::new(),
+            para_label_width: String::new(),
+            para_noindent: false,
             tex_code: String::new(),
             note_text: String::new(),
             table_rows: 3,
@@ -1887,6 +1904,13 @@ impl LatexApp {
                             "Text Properties…",
                             "",
                             Action::OpenDialog(DialogKind::TextProperties),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Paragraph Settings…",
+                            "",
+                            Action::OpenDialog(DialogKind::Paragraph),
                         );
                     });
                     ui.menu_button("View", |ui| {

@@ -104,9 +104,9 @@ Key source-level findings that corrected this matrix:
 | Emph, Bold, Underline, Typewriter, Sans, Roman | ✅ | ✅ | Real bold face (`DejaVu Sans Bold`, `lc-bold`); selection/word/paragraph toggles. |
 | Noun, Small Caps, Strikeout | ✅ | ✅ | Toolbar/menu/export support. |
 | Cut / Copy / Paste / Paste Recent / Paste Special | ✅ | 🟡 | Native text clipboard inside edits; inset-level and special paste missing. |
-| Text Properties dialog (family/series/shape/size/color/decoration) | ✅ | 🟡 | Implemented core dialog + LyX size scaling; missing language, exclude-spellcheck, immediate-apply and full color picker. |
+| Text Properties dialog (family/series/shape/size/color/decoration) | ✅ | ✅ | Family/series/shape/size/color, emphasis, noun, underline, strikeout, language, exclude-from-spellchecking and Apply changes immediately; size scaling renders in the editor. Full color picker remains optional. |
 | Language selector / word case (capitalize/upper/lower) | ✅ | ⬜ | Character dialog language and Edit menu word-case actions missing. |
-| Paragraph Settings (spacing/alignment/label width/no-indent) | ✅ | 🟡 | Alignment menu + model/export; dedicated Paragraph Settings dialog and per-paragraph spacing/labelwidth/noindent UI missing. |
+| Paragraph Settings (spacing/alignment/label width/no-indent) | ✅ | ✅ | Dedicated Paragraph Settings dialog for alignment, line spacing (default/single/1.5/double/custom), label width and no-indent; directives round-trip and export (`\setstretch`, `\noindent`). |
 | Undo / Redo | ✅ | 🟡 | Whole-block/action snapshots; finer LyX-style grouping pending. |
 | Find & Replace (Quick + Advanced) | ✅ | 🟡 | Basic find/replace implemented; advanced scope/format settings missing. |
 | Select Whole Inset / Dissolve Inset | ✅ | ⬜ | Pending. |
@@ -276,7 +276,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - [x] Add Newpage/pagebreak/clearpage/cleardoublepage/nopagebreak insert actions and export.
 - [ ] Add Note variants (Comment, Greyed Out), Branch manager/inset, Info/date-time fields, Counter values.
 - [x] Graphics: invert colors in dark mode, graphics group picker/new group field, rotate-after-scaling toggle.
-- [ ] Character/Paragraph: language + no-spellcheck, immediate apply, Paragraph Settings dialog.
+- [x] Character/Paragraph: language + no-spellcheck, immediate apply, Paragraph Settings dialog.
 - [ ] Document Settings: remaining 18 LyX panels (at least Fonts, Text Layout, Margins, Language, Numbering, Bibliography, Math Options, Output, LaTeX Preamble details).
 - [ ] Add Verbatim/Listings, External Material, Wrap floats, Script insets, IPA, Preview, Symbols dialog.
 - [ ] Add Math matrix/delimiter dialogs, mutate/number menus, macros, font styles, toolbars.
@@ -297,6 +297,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - **Step 4 — Downloaded and audited LyX 2.4.3 source.** Extracted the official 2.4.3 tarball (SHA-256 recorded above), inspected `src/insets`, the 94 Qt `.ui` forms, `lib/ui/stdmenus.inc`, `stdtoolbars.inc`, `stdcontext.inc`, layouts/modules/cite engines and binding files. Rewrote this matrix from the source evidence, corrected over-optimistic statuses (Character, Paragraph, Reference, Citation, Include, Box, Document Settings, Page Layout, Tables, Graphics), and added a source-audited implementation checklist. Next work starts at checklist A.
 - **Step 5 — Checklist A batch 1 (space/page/box/phantom/line).** Implemented all eight LyX Box variants with matching LaTeX packages/macros; completed all 23 LyX Space kinds; added VSpace, Phantom/HPhantom/VPhantom and Horizontal Line dialogs plus matching LaTeX export; added Newpage/pagebreak/nopagebreak/clearpage/cleardoublepage parsing, writing, export and insert menu actions; added core round-trip/export tests. Updated matrix and checklist.
 
+- **Step 8 — Character and Paragraph dialogs.** Added language/no-spellcheck/immediate-apply to Text Properties; added Paragraph Settings dialog for alignment/line spacing/label width/no-indent with `.lyx` round-trip and LaTeX export; added tests.
 - **Step 7 — Table row/column operations and alignment.** Added copy row/column, move row up/down, move column left/right, per-column alignment controls (left/center/right/justified/decimal) and decimal `r@{.}l` LaTeX export; added tests.
 - **Step 6 — Checklist A batch 2 (references, citations, include, notes, graphics).** Added full reference formats/toggles/filter/Go to Label; citation before/literal/force-uppercase/all-authors, selected list reorder/remove/filter and starred/cased export; Include Verbatim/Verbatim*/Program Listing/listing params/preview; Comment and Greyed Out note variants with LaTeX export; graphics dark-mode inversion, group picker and rotate-after-scaling; core tests cover the new exports/round-trips. Updated matrix and checklist.
 
