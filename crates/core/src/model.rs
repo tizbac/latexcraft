@@ -999,7 +999,7 @@ fn trim_tex_float(value: f32) -> String {
     s
 }
 
-fn lyx_length_to_tex(raw: &str) -> String {
+pub fn lyx_length_to_tex(raw: &str) -> String {
     let t = raw.trim();
     // LyX relative units: `50col%` is half the column width, `1.1em` is already TeX.
     for (suffix, macro_name) in [
@@ -1358,6 +1358,11 @@ impl Inline {
             Inline::Quotes { kind, .. } => quote_display(kind).to_string(),
             Inline::Newline { kind } => match kind.as_str() {
                 "linebreak" => "\\linebreak".to_string(),
+                "newpage" => "\n[new page]\n".to_string(),
+                "pagebreak" => "\n[page break]\n".to_string(),
+                "nopagebreak" => "\n[no page break]\n".to_string(),
+                "clearpage" => "\n[clear page]\n".to_string(),
+                "cleardoublepage" => "\n[clear double page]\n".to_string(),
                 _ => "\n".to_string(),
             },
             Inline::Command(c) => match c.kind.as_str() {
@@ -1389,7 +1394,10 @@ impl Inline {
                 "ERT" => format!("[TeX: {}]", nested_plain(n).trim()),
                 "Flex" if n.variant() == "URL" => nested_plain(n),
                 "Index" => format!("[index: {}]", nested_plain(n).trim()),
-                "VSpace" => String::new(),
+                "VSpace" => format!("[vspace: {}]", n.variant()),
+                "Phantom" => {
+                    format!("[phantom {}: {}]", n.variant(), nested_plain(n).trim())
+                }
                 "Caption" => format!("[caption: {}]", nested_plain(n).trim()),
                 "Float" => format!("[float {}: {}]", n.variant(), nested_plain(n).trim()),
                 "Box" => format!("[box {}: {}]", n.variant(), nested_plain(n).trim()),
@@ -1465,7 +1473,7 @@ fn nested_plain(n: &NestedInset) -> String {
 
 pub fn special_char_display(name: &str) -> &'static str {
     match name {
-        "LyX" => "LyX",
+        "LyX" => "LaTeXCraft",
         "LaTeX" => "LaTeX",
         "TeX" => "TeX",
         "LaTeX2e" => "LaTeX2e",
@@ -1507,16 +1515,24 @@ pub fn space_display(kind: &str) -> String {
     let k = kind.trim();
     match k {
         "~" => "\u{00A0}".to_string(),
+        "\\space{}" | "space" => " ".to_string(),
+        "\\textvisiblespace{}" | "textvisiblespace" => "␣".to_string(),
         "\\thinspace{}" | "thinspace" => "\u{2009}".to_string(),
         "\\medspace{}" | "medspace" => "\u{205F}".to_string(),
         "\\thickspace{}" | "thickspace" => "\u{2005}".to_string(),
-        "\\negthinspace{}" | "negthinspace" => "".to_string(),
+        "\\negthinspace{}" | "negthinspace" => "·".to_string(),
+        "\\negmedspace{}" | "negmedspace" => "·".to_string(),
+        "\\negthickspace{}" | "negthickspace" => "·".to_string(),
         "\\quad{}" | "quad" => "\u{2003}".to_string(),
         "\\qquad{}" | "qquad" => "\u{2003}\u{2003}".to_string(),
+        "\\enspace{}" | "enspace" => "\u{2002}".to_string(),
         "\\enskip{}" | "enskip" => "\u{2002}".to_string(),
+        "\\hfill{}" | "\\hspace*{\\fill}" => "\u{2003}".to_string(),
+        "\\dotfill{}" => "…".to_string(),
+        "\\hrulefill{}" | "\\leftarrowfill{}" | "\\rightarrowfill{}" | "\\upbracefill{}"
+        | "\\downbracefill{}" => "———".to_string(),
         k if k.contains("hspace") => "\u{2003}".to_string(),
         k if k.contains("hfill") || k.contains("fill") => "\u{2003}".to_string(),
-        k if k.contains("textvisiblespace") => "␣".to_string(),
         k if k.contains("space") => " ".to_string(),
         _ => " ".to_string(),
     }
@@ -1557,7 +1573,7 @@ pub fn layout_display_name(layout: &str) -> &str {
         "Quotation" => "Quotation",
         "Verse" => "Verse",
         "Verbatim" => "Verbatim",
-        "LyX-Code" => "LyX-Code",
+        "LyX-Code" => "Code Block",
         "Abstract" => "Abstract",
         "Bibliography" => "Bibliography",
         "Section*" => "Section*",
@@ -1615,6 +1631,7 @@ pub fn layout_menu_label(layout: &str) -> String {
         "Subsubsection*" => "Subsubsection* (unnumbered)".to_string(),
         "Paragraph" => "Paragraph (numbered)".to_string(),
         "Paragraph*" => "Paragraph* (unnumbered)".to_string(),
+        "LyX-Code" => "Code Block".to_string(),
         "Subparagraph" => "Subparagraph (numbered)".to_string(),
         "Subparagraph*" => "Subparagraph* (unnumbered)".to_string(),
         other => other.to_string(),

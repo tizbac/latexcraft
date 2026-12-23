@@ -142,6 +142,9 @@ pub enum DialogKind {
     Space,
     Box,
     Float,
+    VSpace,
+    Phantom,
+    Line,
     TextProperties,
     UnsavedChanges {
         action: UnsavedAction,
@@ -321,6 +324,14 @@ pub struct LatexApp {
     pub float_kind: String,
     pub float_caption: String,
     pub float_content: String,
+    pub vspace_kind: String,
+    pub vspace_length: String,
+    pub vspace_keep: bool,
+    pub phantom_kind: String,
+    pub phantom_content: String,
+    pub line_width: String,
+    pub line_height: String,
+    pub line_offset: String,
     pub text_family: String,
     pub text_series: String,
     pub text_shape: String,
@@ -394,7 +405,7 @@ impl LatexApp {
             scroll_to: None,
             undo: Vec::new(),
             redo: Vec::new(),
-            status: "Untitled LyX document".to_string(),
+            status: "Untitled LaTeXCraft document".to_string(),
             find_open: false,
             find_query: String::new(),
             replace_query: String::new(),
@@ -443,6 +454,14 @@ impl LatexApp {
             float_kind: "figure".to_string(),
             float_caption: String::new(),
             float_content: String::new(),
+            vspace_kind: "medskip".to_string(),
+            vspace_length: "1em".to_string(),
+            vspace_keep: false,
+            phantom_kind: "Phantom".to_string(),
+            phantom_content: String::new(),
+            line_width: "100line%".to_string(),
+            line_height: "1pt".to_string(),
+            line_offset: "0.5ex".to_string(),
             text_family: "default".to_string(),
             text_series: "default".to_string(),
             text_shape: "default".to_string(),
@@ -1071,7 +1090,10 @@ impl LatexApp {
                             b.layout = layout.clone();
                         }
                         self.dirty = true;
-                        self.status = format!("Paragraph layout: {layout}");
+                        self.status = format!(
+                            "Paragraph layout: {}",
+                            latexcraft_core::layout_menu_label(&layout)
+                        );
                     }
                 }
                 Action::InsertLayout(layout) => {
@@ -1086,7 +1108,10 @@ impl LatexApp {
                     self.selected = Some(next_path(&pos, &self.doc.blocks));
                     self.dirty = true;
                     self.rebuild_cache();
-                    self.status = format!("Inserted {layout} paragraph");
+                    self.status = format!(
+                        "Inserted {} paragraph",
+                        latexcraft_core::layout_menu_label(&layout)
+                    );
                 }
                 Action::InsertParagraph => {
                     let pos = self
@@ -1948,7 +1973,7 @@ impl LatexApp {
                         });
                         ui.menu_button("Special Character", |ui| {
                             for (label, name) in [
-                                ("LyX Logo", "LyX"),
+                                ("LaTeXCraft Logo", "LyX"),
                                 ("TeX Logo", "TeX"),
                                 ("LaTeX Logo", "LaTeX"),
                                 ("LaTeX2e Logo", "LaTeX2e"),
@@ -2108,7 +2133,7 @@ impl LatexApp {
                         Self::menu_item(
                             ui,
                             actions,
-                            "LyX Note…",
+                            "Note…",
                             "",
                             Action::OpenDialog(DialogKind::Note {
                                 kind: "Note Note".into(),
@@ -2148,6 +2173,43 @@ impl LatexApp {
                             "",
                             Action::OpenDialog(DialogKind::Space),
                         );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Vertical Space…",
+                            "",
+                            Action::OpenDialog(DialogKind::VSpace),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Horizontal Line…",
+                            "",
+                            Action::OpenDialog(DialogKind::Line),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Phantom…",
+                            "",
+                            Action::OpenDialog(DialogKind::Phantom),
+                        );
+                        ui.menu_button("Page Break", |ui| {
+                            for (label, kind) in [
+                                ("New Page", "newpage"),
+                                ("Page Break", "pagebreak"),
+                                ("Prevent Page Break", "nopagebreak"),
+                                ("Clear Page", "clearpage"),
+                                ("Clear Double Page", "cleardoublepage"),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    actions.push(Action::InsertInline(Inline::Newline {
+                                        kind: kind.to_string(),
+                                    }));
+                                    ui.close();
+                                }
+                            }
+                        });
                         ui.separator();
                         ui.menu_button("List / Paragraph Layout", |ui| {
                             for layout in latexcraft_core::LAYOUTS {
@@ -2249,7 +2311,7 @@ impl LatexApp {
                         Self::menu_item(
                             ui,
                             actions,
-                            "LyX-compatible Shortcuts",
+                            "Keyboard Shortcuts",
                             "",
                             Action::OpenDialog(DialogKind::Shortcuts),
                         );

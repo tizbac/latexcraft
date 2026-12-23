@@ -389,3 +389,140 @@ fn citation_command_spaces_and_nomenclature_exports() {
     assert!(tex.contains("\\quad{}"));
     assert!(tex.contains("\\nomenclature{$\\alpha$}{angle}"));
 }
+
+#[test]
+fn newpage_space_vspace_phantom_line_and_box_exports() {
+    let mut doc = Document::new();
+    doc.blocks[0].runs.clear();
+    for kind in [
+        "newpage",
+        "pagebreak",
+        "nopagebreak",
+        "clearpage",
+        "cleardoublepage",
+    ] {
+        doc.blocks[0]
+            .runs
+            .push(Inline::Newline { kind: kind.into() });
+    }
+    for (kind, length) in [
+        ("\\textvisiblespace{}", None),
+        ("\\thinspace{}", None),
+        ("\\quad{}", None),
+        ("\\enspace{}", None),
+        ("\\negthickspace{}", None),
+        ("\\hspace*{\\fill}", None),
+        ("\\dotfill{}", None),
+        ("\\hspace{}", Some("1.5em")),
+        ("\\hspace*{}", Some("2pt")),
+    ] {
+        doc.blocks[0].runs.push(Inline::Space {
+            kind: kind.into(),
+            length: length.map(str::to_string),
+            fmt: CharFmt::default(),
+        });
+    }
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "Phantom HPhantom".into(),
+        opts: vec!["status open".into()],
+        blocks: vec![{
+            let mut b = Block::new("Plain Layout");
+            b.set_plain_text("x");
+            b
+        }],
+        raw_body: vec![],
+    }));
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "Phantom VPhantom".into(),
+        opts: vec!["status open".into()],
+        blocks: vec![{
+            let mut b = Block::new("Plain Layout");
+            b.set_plain_text("y");
+            b
+        }],
+        raw_body: vec![],
+    }));
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "VSpace bigskip keep".into(),
+        opts: vec![],
+        blocks: vec![],
+        raw_body: vec![],
+    }));
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "VSpace 1.5cm".into(),
+        opts: vec![],
+        blocks: vec![],
+        raw_body: vec![],
+    }));
+    doc.blocks[0].runs.push(Inline::Command(CommandInset {
+        kind: "line".into(),
+        props: vec![
+            ("LatexCommand".into(), "rule".into()),
+            ("offset".into(), "\"0.5ex\"".into()),
+            ("width".into(), "\"100line%\"".into()),
+            ("height".into(), "\"1pt\"".into()),
+        ],
+    }));
+    for variant in [
+        "Boxed",
+        "Framed",
+        "ovalbox",
+        "Ovalbox",
+        "Shadowbox",
+        "Shaded",
+        "Doublebox",
+    ] {
+        let mut b = Block::new("Plain Layout");
+        b.set_plain_text("boxed");
+        doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+            kind: format!("Box {variant}"),
+            opts: vec!["status collapsed".into()],
+            blocks: vec![b],
+            raw_body: vec![],
+        }));
+    }
+    // .lyx round-trip must preserve Newpage as a Newpage inset.
+    let lyx = write_lyx(&doc);
+    assert!(lyx.contains("\\begin_inset Newpage newpage"));
+    assert!(lyx.contains("\\begin_inset Newpage cleardoublepage"));
+    let back = parse_lyx(&lyx).expect("parse");
+    assert!(
+        back.blocks[0]
+            .runs
+            .iter()
+            .any(|r| matches!(r, Inline::Newline { kind } if kind == "pagebreak"))
+    );
+    let tex = export_latex(&doc);
+    for expected in [
+        "\\newpage{}",
+        "\\pagebreak{}",
+        "\\nopagebreak{}",
+        "\\clearpage{}",
+        "\\cleardoublepage{}",
+        "\\textvisiblespace{}",
+        "\\,",
+        "\\quad{}",
+        "\\enspace{}",
+        "\\negthickspace{}",
+        "\\hspace*{\\fill}",
+        "\\dotfill{}",
+        "\\hspace{1.5em}",
+        "\\hspace*{2pt}",
+        "\\hphantom{x}",
+        "\\vphantom{y}",
+        "\\vspace*{\\bigskipamount}",
+        "\\vspace{1.5cm}",
+        "\\rule[0.5ex]{\\linewidth}{1pt}",
+        "\\fbox{boxed}",
+        "\\begin{framed}\nboxed\n\\end{framed}",
+        "\\ovalbox{boxed}",
+        "\\Ovalbox{boxed}",
+        "\\shadowbox{boxed}",
+        "\\begin{shaded}\nboxed\n\\end{shaded}",
+        "\\doublebox{boxed}",
+        "\\usepackage{fancybox}",
+        "\\usepackage{framed}",
+    ] {
+        assert!(tex.contains(expected), "missing {expected:?} in:\n{tex}");
+    }
+}

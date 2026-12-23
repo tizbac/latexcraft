@@ -63,6 +63,40 @@ fn bib_keys_from_bytes(bytes: &[u8]) -> Vec<String> {
     keys
 }
 
+const SPACE_KINDS: &[(&str, &str)] = &[
+    ("~", "Protected space (non-breaking)"),
+    ("\\space{}", "Interword space"),
+    ("\\textvisiblespace{}", "Visible space"),
+    ("\\thinspace{}", "Thin space"),
+    ("\\medspace{}", "Medium space"),
+    ("\\thickspace{}", "Thick space"),
+    ("\\negthinspace{}", "Negative thin space"),
+    ("\\negmedspace{}", "Negative medium space"),
+    ("\\negthickspace{}", "Negative thick space"),
+    ("\\quad{}", "Quad (1em)"),
+    ("\\qquad{}", "QQuad (2em)"),
+    ("\\enspace{}", "Enspace (unbreakable 0.5em)"),
+    ("\\enskip{}", "Enskip (breakable 0.5em)"),
+    ("\\hfill{}", "Horizontal fill"),
+    ("\\hspace*{\\fill}", "Protected horizontal fill"),
+    ("\\dotfill{}", "Dotted fill"),
+    ("\\hrulefill{}", "Rule fill"),
+    ("\\leftarrowfill{}", "Left arrow fill"),
+    ("\\rightarrowfill{}", "Right arrow fill"),
+    ("\\upbracefill{}", "Up brace fill"),
+    ("\\downbracefill{}", "Down brace fill"),
+    ("\\hspace{}", "Custom horizontal space"),
+    ("\\hspace*{}", "Custom protected horizontal space"),
+];
+
+fn space_label(value: &str) -> &str {
+    SPACE_KINDS
+        .iter()
+        .find(|(v, _)| *v == value)
+        .map(|(_, l)| *l)
+        .unwrap_or("Custom horizontal space")
+}
+
 /// Reset the graphics dialog to LyX's defaults for a new inset.
 pub(crate) fn open_graphics_new(app: &mut LatexApp) {
     app.graphics_target = None;
@@ -184,6 +218,20 @@ impl LatexApp {
                 self.float_kind = "figure".to_string();
                 self.float_caption.clear();
                 self.float_content.clear();
+            }
+            DialogKind::VSpace => {
+                self.vspace_kind = "medskip".to_string();
+                self.vspace_length = "1em".to_string();
+                self.vspace_keep = false;
+            }
+            DialogKind::Phantom => {
+                self.phantom_kind = "Phantom".to_string();
+                self.phantom_content.clear();
+            }
+            DialogKind::Line => {
+                self.line_width = "100line%".to_string();
+                self.line_height = "1pt".to_string();
+                self.line_offset = "0.5ex".to_string();
             }
             DialogKind::TextProperties => {
                 let fmt = self.current_char_fmt();
@@ -549,7 +597,9 @@ impl LatexApp {
             }
             DialogKind::Space => {
                 let kind = self.space_kind.clone();
-                let length = if kind.contains("hspace") {
+                let length = if kind == "\\hspace*{\\fill}" {
+                    None
+                } else if kind.contains("hspace") {
                     let l = self.space_length.trim();
                     Some(if l.is_empty() {
                         "1em".to_string()
@@ -569,7 +619,8 @@ impl LatexApp {
             DialogKind::Box => {
                 let content = self.box_content.clone();
                 let variant = match self.box_kind.as_str() {
-                    "Boxed" | "Shaded" | "Simple" => self.box_kind.clone(),
+                    "Boxed" | "Framed" | "ovalbox" | "Ovalbox" | "Shadowbox" | "Shaded"
+                    | "Doublebox" => self.box_kind.clone(),
                     _ => "Frameless".to_string(),
                 };
                 let mut b = Block::new("Plain Layout");
@@ -684,6 +735,65 @@ impl LatexApp {
                     raw_body: Vec::new(),
                 }));
                 self.status = "TeX code inserted".to_string();
+            }
+            DialogKind::VSpace => {
+                let variant = if self.vspace_kind == "custom" {
+                    let l = self.vspace_length.trim();
+                    if l.is_empty() {
+                        "1em".to_string()
+                    } else {
+                        l.to_string()
+                    }
+                } else {
+                    self.vspace_kind.clone()
+                };
+                let mut kind = format!("VSpace {variant}");
+                if self.vspace_keep {
+                    kind.push_str(" keep");
+                }
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind,
+                    opts: Vec::new(),
+                    blocks: Vec::new(),
+                    raw_body: Vec::new(),
+                }));
+                self.status = "Vertical space inserted".to_string();
+            }
+            DialogKind::Phantom => {
+                let content = self.phantom_content.clone();
+                let mut b = Block::new("Plain Layout");
+                if !content.is_empty() {
+                    b.set_plain_text(&content);
+                }
+                let variant = match self.phantom_kind.as_str() {
+                    "HPhantom" | "VPhantom" => self.phantom_kind.clone(),
+                    _ => "Phantom".to_string(),
+                };
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: format!("Phantom {variant}"),
+                    opts: vec!["status open".into()],
+                    blocks: vec![b],
+                    raw_body: Vec::new(),
+                }));
+                self.status = format!("{variant} inserted");
+            }
+            DialogKind::Line => {
+                let width = self.line_width.trim();
+                let height = self.line_height.trim();
+                let offset = self.line_offset.trim();
+                let width = if width.is_empty() { "100line%" } else { width };
+                let height = if height.is_empty() { "1pt" } else { height };
+                let offset = if offset.is_empty() { "0pt" } else { offset };
+                self.append_inline(Inline::Command(CommandInset {
+                    kind: "line".into(),
+                    props: vec![
+                        ("LatexCommand".into(), "rule".into()),
+                        ("offset".into(), quote_prop(offset)),
+                        ("width".into(), quote_prop(width)),
+                        ("height".into(), quote_prop(height)),
+                    ],
+                }));
+                self.status = "Horizontal line inserted".to_string();
             }
             DialogKind::TextProperties => {
                 let mut fmt = CharFmt::default();
@@ -930,11 +1040,14 @@ impl LatexApp {
             DialogKind::Space => "Insert Space",
             DialogKind::Box => "Insert Box",
             DialogKind::Float => "Insert Float",
+            DialogKind::VSpace => "Insert Vertical Space",
+            DialogKind::Phantom => "Insert Phantom",
+            DialogKind::Line => "Insert Horizontal Line",
             DialogKind::Url => "Insert URL",
             DialogKind::Note { kind } => match kind.as_str() {
                 "Foot" => "Insert Footnote",
                 "Marginal" => "Insert Marginal Note",
-                _ => "Insert LyX Note",
+                _ => "Insert Note",
             },
             DialogKind::TexCode => "Insert TeX Code",
             DialogKind::Find => "Find & Replace",
@@ -951,8 +1064,8 @@ impl LatexApp {
                         ui.heading("LaTeXCraft");
                         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                         ui.add_space(4.0);
-                        ui.label("A LyX-style document processor built with the StoryTold craft libraries.");
-                        ui.label("Reads and writes LyX .lyx documents, imports/exports LaTeX .tex files, and compiles PDFs with the system LaTeX on Linux.");
+                        ui.label("A LaTeXCraft document processor built with the StoryTold craft libraries.");
+                        ui.label("Reads and writes LaTeXCraft documents, imports/exports LaTeX .tex files, and compiles PDFs with the system LaTeX on Linux.");
                         if self.backend.is_web() {
                             ui.add_space(6.0);
                             ui.label(RichText::new("Web edition: edit .lyx documents, save .lyx, export .tex or a .zip project. PDF compilation uses the desktop app.").color(self.palette.accent));
@@ -966,7 +1079,7 @@ impl LatexApp {
                         });
                     }
                     DialogKind::Shortcuts => {
-                        ui.label("LyX-compatible default shortcuts (CUA bindings):");
+                        ui.label("LaTeXCraft default shortcuts (CUA bindings):");
                         ui.separator();
                         egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                             for (key, desc) in SHORTCUTS {
@@ -1064,7 +1177,7 @@ impl LatexApp {
                                     });
                                 ui.label(
                                     RichText::new(
-                                        "Standard LaTeX document classes, matching LyX's Document Class pane.",
+                                        "Standard LaTeX document classes, matching the Document Class settings.",
                                     )
                                     .small()
                                     .color(self.palette.muted),
@@ -1322,7 +1435,7 @@ impl LatexApp {
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(
-                                "The table is inserted as a LyX Tabular inset. After insertion, click a cell to edit it, insert math with Ctrl+M, and use the buttons under the table to add/remove rows and columns.",
+                                "The table is inserted as a Tabular inset. After insertion, click a cell to edit it, insert math with Ctrl+M, and use the buttons under the table to add/remove rows and columns.",
                             )
                             .small()
                             .color(self.palette.muted),
@@ -1375,7 +1488,7 @@ impl LatexApp {
                             for (idx, label) in [
                                 "Graphics",
                                 "Coordinates & Clipping",
-                                "LaTeX & LyX Options",
+                                "LaTeX & Editor Options",
                             ]
                             .iter()
                             .enumerate()
@@ -1534,10 +1647,10 @@ impl LatexApp {
                                         .desired_width(f32::INFINITY)
                                         .hint_text("optional group name (groupId)"),
                                 )
-                                .on_hover_text("In LyX, images in one group share their settings");
+                                .on_hover_text("Images in one group share their settings");
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
-                                    ui.label("LyX display scale (%):");
+                                    ui.label("Screen display scale (%):");
                                     ui.add(
                                         egui::TextEdit::singleline(&mut self.graphics_lyxscale)
                                             .desired_width(70.0),
@@ -1775,7 +1888,7 @@ impl LatexApp {
                                 .hint_text("e.g. Graphics"),
                         );
                         ui.label(
-                            RichText::new("Inserts a LyX Index inset and exports \\index{term}.")
+                            RichText::new("Inserts an index entry and exports \\index{term}.")
                                 .small()
                                 .color(self.palette.muted),
                         );
@@ -1814,38 +1927,14 @@ impl LatexApp {
                         ui.label("Space type:");
                         egui::ComboBox::from_id_salt("space_kind_combo")
                             .width(260.0)
-                            .selected_text(match self.space_kind.as_str() {
-                                "~" => "Protected space (non-breaking)",
-                                "\\space{}" => "Interword space",
-                                "\\thinspace{}" => "Thin space",
-                                "\\medspace{}" => "Medium space",
-                                "\\thickspace{}" => "Thick space",
-                                "\\negthinspace{}" => "Negative thin space",
-                                "\\enskip{}" => "Enspace",
-                                "\\quad{}" => "Quad",
-                                "\\qquad{}" => "QQuad",
-                                "\\hfill{}" => "Horizontal fill",
-                                _ => "Custom horizontal space",
-                            })
+                            .selected_text(space_label(&self.space_kind))
                             .show_ui(ui, |ui| {
-                                for (value, label) in [
-                                    ("~", "Protected space (non-breaking)"),
-                                    ("\\space{}", "Interword space"),
-                                    ("\\thinspace{}", "Thin space"),
-                                    ("\\medspace{}", "Medium space"),
-                                    ("\\thickspace{}", "Thick space"),
-                                    ("\\negthinspace{}", "Negative thin space"),
-                                    ("\\enskip{}", "Enspace"),
-                                    ("\\quad{}", "Quad"),
-                                    ("\\qquad{}", "QQuad"),
-                                    ("\\hfill{}", "Horizontal fill"),
-                                    ("\\hspace{}", "Custom horizontal space"),
-                                ] {
+                                for (value, label) in SPACE_KINDS {
                                     if ui
-                                        .selectable_label(self.space_kind == value, label)
+                                        .selectable_label(self.space_kind == *value, *label)
                                         .clicked()
                                     {
-                                        self.space_kind = value.to_string();
+                                        self.space_kind = (*value).to_string();
                                     }
                                 }
                             });
@@ -1873,9 +1962,13 @@ impl LatexApp {
                         ui.horizontal(|ui| {
                             for (value, label) in [
                                 ("Frameless", "Frameless"),
-                                ("Boxed", "Boxed"),
-                                ("Shaded", "Shaded"),
-                                ("Simple", "Simple frame"),
+                                ("Boxed", "Simple frame"),
+                                ("Framed", "Simple frame, page breaks"),
+                                ("ovalbox", "Oval, thin"),
+                                ("Ovalbox", "Oval, thick"),
+                                ("Shadowbox", "Drop shadow"),
+                                ("Shaded", "Shaded background"),
+                                ("Doublebox", "Double frame"),
                             ] {
                                 if ui
                                     .selectable_label(self.box_kind == value, label)
@@ -1892,7 +1985,7 @@ impl LatexApp {
                                 .desired_width(f32::INFINITY),
                         );
                         ui.label(
-                            RichText::new("Inserts a LyX Box inset; Boxed exports as \\fbox{...}.")
+                            RichText::new("Inserts a box; Boxed exports as \\fbox{...}.")
                                 .small()
                                 .color(self.palette.muted),
                         );
@@ -1932,7 +2025,7 @@ impl LatexApp {
                                 .hint_text("Figure caption text"),
                         );
                         ui.label(
-                            RichText::new("Inserts a LyX Float inset with an optional Caption inset.")
+                            RichText::new("Inserts a float with an optional caption.")
                                 .small()
                                 .color(self.palette.muted),
                         );
@@ -1965,6 +2058,127 @@ impl LatexApp {
                                 .desired_rows(5)
                                 .desired_width(f32::INFINITY),
                         );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::VSpace => {
+                        ui.label("Spacing:");
+                        egui::ComboBox::from_id_salt("vspace_kind_combo")
+                            .width(240.0)
+                            .selected_text(match self.vspace_kind.as_str() {
+                                "defskip" => "Default skip",
+                                "smallskip" => "Small skip",
+                                "medskip" => "Medium skip",
+                                "bigskip" => "Big skip",
+                                "halfline" => "Half line height",
+                                "fullline" => "Line height",
+                                "vfill" => "Vertical fill",
+                                _ => "Custom",
+                            })
+                            .show_ui(ui, |ui| {
+                                for (value, label) in [
+                                    ("defskip", "Default skip"),
+                                    ("smallskip", "Small skip"),
+                                    ("medskip", "Medium skip"),
+                                    ("bigskip", "Big skip"),
+                                    ("halfline", "Half line height"),
+                                    ("fullline", "Line height"),
+                                    ("vfill", "Vertical fill"),
+                                    ("custom", "Custom"),
+                                ] {
+                                    if ui
+                                        .selectable_label(self.vspace_kind == value, label)
+                                        .clicked()
+                                    {
+                                        self.vspace_kind = value.to_string();
+                                    }
+                                }
+                            });
+                        if self.vspace_kind == "custom" {
+                            ui.horizontal(|ui| {
+                                ui.label("Value:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.vspace_length)
+                                        .desired_width(100.0)
+                                        .hint_text("1em, 2cm"),
+                                );
+                            });
+                        }
+                        ui.checkbox(&mut self.vspace_keep, "Protect")
+                            .on_hover_text("Insert the spacing even after a page break");
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Phantom => {
+                        ui.label("Phantom type:");
+                        ui.horizontal(|ui| {
+                            for (value, label) in [
+                                ("Phantom", "Phantom"),
+                                ("HPhantom", "Horizontal phantom"),
+                                ("VPhantom", "Vertical phantom"),
+                            ] {
+                                if ui
+                                    .selectable_label(self.phantom_kind == value, label)
+                                    .clicked()
+                                {
+                                    self.phantom_kind = value.to_string();
+                                }
+                            }
+                        });
+                        ui.label("Content:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.phantom_content)
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Line => {
+                        egui::Grid::new("line_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("Width:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.line_width)
+                                        .desired_width(140.0)
+                                        .hint_text("100line%, 3cm"),
+                                );
+                                ui.end_row();
+                                ui.label("Height (thickness):");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.line_height)
+                                        .desired_width(140.0)
+                                        .hint_text("1pt"),
+                                );
+                                ui.end_row();
+                                ui.label("Vertical offset:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.line_offset)
+                                        .desired_width(140.0)
+                                        .hint_text("0.5ex, 0pt"),
+                                );
+                                ui.end_row();
+                            });
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);

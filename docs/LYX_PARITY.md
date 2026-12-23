@@ -1,17 +1,82 @@
-# LaTeXCraft ↔ LyX feature parity matrix
+# LaTeXCraft ↔ LyX 2.4.3 feature parity matrix
 
-This document tracks the feature surface of **LyX 2.4** against **LaTeXCraft**.
-It is intentionally honest: **Done** means implemented and covered by tests or
-verified against LyX 2.4.3; **Partial** means the common case works and is
-tracked for completion; **Preserved** means a `.lyx` construct round-trips and
-exports sensibly but has no dedicated editor UI yet; **Missing** means not yet
+This document tracks **LyX 2.4.3** against **LaTeXCraft**. It is intentionally
+honest: **Done** means implemented and covered by tests or verified against
+LyX 2.4.3; **Partial** means the common case works and is tracked for
+completion; **Preserved** means a `.lyx` construct round-trips and exports
+sensibly but has no dedicated editor UI yet; **Missing** means not yet
 implemented.
 
 LyX is the reference design and file format. LaTeXCraft is GPL-3.0-or-later and
-credits the LyX project (GPL-2.0-or-later) in [CONTRIBUTORS](../CONTRIBUTORS) and
-the [README](../README.md). LyX 2.4.3 is used as the round-trip/export oracle.
+credits the LyX project (GPL-2.0-or-later, see `COPYING` in the LyX source) in
+[CONTRIBUTORS](../CONTRIBUTORS) and the [README](../README.md). LyX 2.4.3 is the
+compatibility oracle for `.lyx` round-trips and `lyx -e latex` comparisons.
 
 Status legend: ✅ Done · 🟡 Partial · 🔒 Preserved (round-trip/export only) · ⬜ Missing
+
+## Source analysis baseline (LyX 2.4.3)
+
+Source downloaded and inspected for this audit:
+
+- Tarball: `https://ftp.lip6.fr/pub/lyx/stable/2.4.x/lyx-2.4.3.tar.xz`
+- SHA-256: `fa6761f598a5915af50a423dd2a607048bdbc540a6d572385fe422df581eebf6`
+- License: GNU GPL v2 or later (`COPYING` in the tarball).
+
+What the LyX 2.4.3 source contains (counts from the extracted tree):
+
+| Source area | Count / observation |
+|---|---|
+| Inset classes (`src/insets/Inset*.h`) | 53 files: Graphics, Tabular, Box, Float, Wrap, Caption, Foot, Marginal, Note, Branch, ERT, Listings, External, Preview, Include, Bibtex, Bibitem, Citation, Label, Ref, Hyperlink, TOC, FloatList, Index/IndexMacro/PrintIndex, Nomenclature/PrintNomencl, Info, Space, VSpace, HSpace/Line, Newline, Newpage, Phantom, Quotes, Script, Separator, SpecialChar, Flex, Argument, Counter, IPA/IPAMacro, unknown-preserving Inset |
+| Layouts and modules (`lib/layouts`) | 137 `.layout` files, 57 `.module` files, 5 cite engines (`basic`, `natbib`, `biblatex`, `biblatex-natbib`, `jurabib`) |
+| Qt UI forms (`src/frontends/qt/ui/*.ui`) | 94 `.ui` files, including `GraphicsUi`, `TabularUi`, `TabularCreateUi`, `DocumentUi`, `CharacterUi`, `ParagraphUi`, `BoxUi`, `FloatPlacementUi`, `RefUi`, `CitationUi`, `IncludeUi`, `IndexUi`, `NomenclUi`, `WrapUi`, `VSpaceUi`, `HSpaceUi`, `InfoUi`, `BranchUi`, `BranchesUi`, `CounterUi`, `MathMatrixUi`, `DelimiterUi`, `SymbolsUi`, `PrefsUi` |
+| Menus (`lib/ui/stdmenus.inc`) | 376 menu commands across File, Edit, View, Insert, Navigate, Document, Tools, Help |
+| Toolbars (`lib/ui/stdtoolbars.inc`) | 45 toolbar definitions and 1,181 toolbar items (standard, view/update, extra, table, math, math_panels, mathmacrotemplate, IPA, minibuffer, review, math palettes, VCS, import/export, etc.) |
+| Context menus (`lib/ui/stdcontext.inc`) | 61 menus (inset-specific settings, reference/citation/label/bibtex contexts, etc.) |
+| Bindings (`lib/bind`) | 14 binding files (CUA, Emacs, Mac/Aqua, math, language key maps) |
+
+Key source-level findings that corrected this matrix:
+
+- `GuiGraphics.ui` has the three tabs already implemented, plus **invert colors
+  in dark mode**, graphics group picker/new-group actions, explicit width/height
+  checkboxes, "rotate after scaling" (`scaleBeforeRotation`), and coordinates &
+  clipping with separate x/y corners and **Get from File**.
+- `TabularUi.ui` / `InsetTabular.h` expose far more table features than the
+  matrix previously recorded: multicolumn, multirow + vertical offset, cell
+  rotation, table rotation, copy/move row and column, column variable/custom
+  widths, justified/decimal alignment, cell/table vertical alignment, per-cell
+  and inner/all border toggles, booktabs/formal borders, row top/bottom spacing,
+  and multi-page `longtable` headers/rows.
+- `CharacterUi.ui` has language settings and exclude-from-spellchecking in
+  addition to font properties, decoration (color/underline/strikeout), semantic
+  emphasis/noun and immediate-apply.
+- `ParagraphUi.ui` is a real Paragraph Settings dialog: line spacing, alignment,
+  default alignment, label width, no-indent, immediate apply.
+- `RefUi.ui` has filter/sort/group, in-buffer scope, Go to Label, and reference
+  formats reference, (reference), page, on page page, reference on page page,
+  formatted, textual, label only, plus Plural/Capitalized/No Prefix/No Hyperlink.
+- `CitationUi.ui` has filter/options, available/selected citation lists with
+  add/delete/reorder, citation style, text before/after, literal, force
+  upcasing and all authors; LyX has five cite engines.
+- `IncludeUi.ui` supports Include, Input, Verbatim, Program Listing/Listings,
+  listing label/caption/parameters, bypass validation, literal, edit and
+  preview — not just include/input.
+- `DocumentUi.ui` + `GuiDocument.cpp` register **22 document-settings panels**
+  (Document Class, Child Documents, Modules, Local Layout, Fonts, Text Layout,
+  Page Layout, Page Margins, Language, Colors, Change Tracking, Numbering & TOC,
+  Bibliography, Indexes, PDF Properties, Math Options, Float Settings, Listings,
+  Bullets, Branches, Output, LaTeX Preamble), whereas LaTeXCraft currently
+  exposes 4 combined tabs.
+- `InsetBox.cpp` defines Frameless, Boxed, Framed, ovalbox, Ovalbox,
+  Shadowbox, Shaded, Doublebox with inner-box/parbox/minipage, page breaks,
+  alignment and decoration settings.
+- `InsetSpace.h` defines 23 space kinds; `InsetNewpage.h` defines newpage,
+  pagebreak, clearpage, clear double page and nopagebreak; `InsetSpecialChar.h`
+  defines hyphenation, allow-break, ligature break, ellipsis, end-of-sentence,
+  menu separator, breakable slash, non-breaking dash and four logos.
+- `InsetInfo.h` defines current/last-modified/fixed date and time, buffer/VCS/
+  package/textclass/shortcut/menu/icon/version/localization info insets.
+- `InsetTabular` is the single largest inset implementation; LyX's box, float,
+  branch, listings, external, preview, wrap and IPA insets are distinct classes.
 
 ## 1. File and document lifecycle
 
@@ -19,14 +84,16 @@ Status legend: ✅ Done · 🟡 Partial · 🔒 Preserved (round-trip/export onl
 |---|---|---|---|
 | Open `.lyx` (formats 568–620) | ✅ | ✅ | Header and unknown directives preserved. |
 | Save `.lyx` | ✅ | ✅ | Verified by reopening generated files in LyX 2.4.3. |
-| Save As / recent paths | ✅ | ✅ | Recent list is in-memory; persistence pending. |
+| Save As / recent paths | ✅ | ✅ | Recent list in memory; persistence pending. |
+| New / New from Template / Open Example | ✅ | 🟡 | New works; template/example choosers missing. |
+| Close / Close All / New Window / Close Window | ✅ | 🟡 | Single-document tab; window-close prompt works; multi-document/window lifecycle missing. |
+| Save All / Save As Template / Revert to Saved | ✅ | ⬜ | Planned. |
+| Unsaved-changes prompt on New/Open/Quit/close | ✅ | ✅ | Save / Don't Save / Cancel prompt implemented. |
 | Import LaTeX `.tex` | ✅ | 🟡 | Everyday headings, lists, quotes, code, math, tables, images, formatting via `craft-latex`; macros not expanded. |
-| Export LaTeX `.tex` | ✅ | 🟡 | Broad construct export; math/tables/graphics/floats/ERT mapped. |
-| Export project `.zip` | ✅ | ✅ | Includes `.tex`, `.lyx`, referenced graphics/bibliography/includes with safe paths. |
+| Export formats (LaTeX, PDF, DVI, XHTML, DocBook, text, etc.) | ✅ | 🟡 | `.tex`, `.zip`, desktop PDF; other LyX export formats missing. |
+| Print / Print Preview / Fax | ✅ | ⬜ | Uses system PDF viewer instead. |
+| Version Control menu (register/check-in/out/history/compare) | ✅ | ⬜ | Not implemented. |
 | Compile PDF with system LaTeX | ✅ | ✅ | Desktop only (`pdflatex`/`xelatex`/`lualatex`), web shows clear message. |
-| Unsaved-changes prompt on New/Open/Quit | ✅ | ✅ | Prompts Save / Don't Save / Cancel for New, Open, recent paths, Quit and window close. |
-| Print / print preview | ✅ | ⬜ | Uses system PDF workflow instead. |
-| Document tabs for multiple open files | ✅ | 🟡 | Tab bar shows the current document and a New tab; one active document. |
 
 ## 2. Text editing and formatting
 
@@ -36,15 +103,22 @@ Status legend: ✅ Done · 🟡 Partial · 🔒 Preserved (round-trip/export onl
 | Enter creates a new paragraph block | ✅ | ✅ | Prose becomes Standard; list items keep list layout. |
 | Emph, Bold, Underline, Typewriter, Sans, Roman | ✅ | ✅ | Real bold face (`DejaVu Sans Bold`, `lc-bold`); selection/word/paragraph toggles. |
 | Noun, Small Caps, Strikeout | ✅ | ✅ | Toolbar/menu/export support. |
-| Text color / font size / family dialog | ✅ | ✅ | Edit → Text Properties dialog: family, series, shape, LyX size scale, color, emphasis, noun, underline, strikeout. |
-| Undo / Redo (100 steps) | ✅ | 🟡 | Whole-block/action snapshots; LyX-style per-character grouping is pending. |
-| Find & Replace | ✅ | ✅ | Find next and replace all with case-insensitive matching. |
-| Cut / Copy / Paste | ✅ | 🟡 | Native text widget clipboard inside edits; inset-level cut/copy/paste pending. |
-| Spell checking | ✅ | ⬜ | Not implemented. |
-| Change tracking | ✅ | 🔒 | Header/directives preserved; no tracking UI. |
-| Special characters dialog / symbols | ✅ | 🟡 | Common logos, ellipsis, dashes in menu; full symbol browser pending. |
+| Cut / Copy / Paste / Paste Recent / Paste Special | ✅ | 🟡 | Native text clipboard inside edits; inset-level and special paste missing. |
+| Text Properties dialog (family/series/shape/size/color/decoration) | ✅ | 🟡 | Implemented core dialog + LyX size scaling; missing language, exclude-spellcheck, immediate-apply and full color picker. |
+| Language selector / word case (capitalize/upper/lower) | ✅ | ⬜ | Character dialog language and Edit menu word-case actions missing. |
+| Paragraph Settings (spacing/alignment/label width/no-indent) | ✅ | 🟡 | Alignment menu + model/export; dedicated Paragraph Settings dialog and per-paragraph spacing/labelwidth/noindent UI missing. |
+| Undo / Redo | ✅ | 🟡 | Whole-block/action snapshots; finer LyX-style grouping pending. |
+| Find & Replace (Quick + Advanced) | ✅ | 🟡 | Basic find/replace implemented; advanced scope/format settings missing. |
+| Select Whole Inset / Dissolve Inset | ✅ | ⬜ | Pending. |
+| Spell checking / Thesaurus / Check TeX | ✅ | ⬜ | Not implemented. |
+| Change tracking (track/accept/reject/show changes/merge) | ✅ | 🔒 | Without tracking directives preserved; no change-tracking UI. |
+| Custom text styles (CharStyles) | ✅ | ⬜ | No custom style definitions. |
+| Special character inset (hyphenation, allow-break, ligature break, ellipsis, end-of-sentence, menu separator, slash, nobreakdash, logos) | ✅ | 🟡 | Model/export covers names; menu exposes logos/ellipsis/etc but not all insert actions. |
+| Symbols dialog | ✅ | ⬜ | Full symbol browser missing. |
+| Quotation mark styles / quotes inset | ✅ | 🟡 | Parse/export/display preserved; insert dialog missing. |
+| Phonetic symbols (IPA insets/palettes) | ✅ | ⬜ | Missing. |
 
-## 3. Paragraph layouts and lists
+## 3. Paragraph layouts, lists and custom layouts
 
 | Feature | LyX | LaTeXCraft state | Notes / next step |
 |---|---|---|---|
@@ -52,13 +126,14 @@ Status legend: ✅ Done · 🟡 Partial · 🔒 Preserved (round-trip/export onl
 | Part, Chapter, Section, Subsection, Subsubsection, Paragraph, Subparagraph | ✅ | ✅ | All levels rendered/exported. |
 | Unnumbered `*` variants for all heading levels | ✅ | ✅ | Layout selector, Insert menu and toolbar. |
 | Itemize, Enumerate, Description, Labeling | ✅ | ✅ | Depth nesting via indent/outdent; bullets/numbers shown. |
+| Balloon bullet/custom bullet/font/size settings | ✅ | ⬜ | Bullets dialog missing. |
 | Quote, Quotation, Verse | ✅ | ✅ | Indented styles and LaTeX environments. |
-| Verbatim / LyX-Code | ✅ | 🟡 | Layout and export; monospace display; no verbatim box UI yet. |
-| Abstract | ✅ | ✅ | Layout supported. |
-| Bibliography layout | ✅ | 🟡 | Layout supported; bibliography engine/preview pending. |
-| Paragraph alignment (left/center/right/default) | ✅ | ✅ | Toolbar/menu and export wrappers. |
-| Paragraph margins/spacing/noindent | ✅ | 🔒 | Directives preserved; no paragraph settings dialog yet. |
-| List bullet/number start customization | ✅ | ⬜ | Pending. |
+| Verbatim / LyX-Code | ✅ | 🟡 | Layout, rendering and export; no verbatim box/settings UI. |
+| Abstract / Bibliography layouts | ✅ | 🟡 | Layouts supported; bibliography engine/preview pending. |
+| Paragraph alignment | ✅ | ✅ | Toolbar/menu and export wrappers. |
+| Paragraph margins/spacing/noindent/label width | ✅ | 🟡 | Directives preserved; paragraph settings UI pending. |
+| LyX layout catalogue and modules | ✅ | 🟡 | LaTeXCraft offers its curated layout list; LyX 2.4.3 has 137 `.layout` + 57 `.module` files and custom/local layouts. Unknown layout names are preserved in `.lyx`, but there is no module/custom-layout chooser. |
+| List start/bullet spacing customization | ✅ | ⬜ | Pending. |
 
 ## 4. Math
 
@@ -68,22 +143,32 @@ Status legend: ✅ Done · 🟡 Partial · 🔒 Preserved (round-trip/export onl
 | Display math | ✅ | ✅ | `Ctrl+Shift+M`; standalone typeset equation block. |
 | Click existing equation to edit in place | ✅ | ✅ | Same inline editor, including inside table cells. |
 | Fractions, roots, scripts, delimiters, integrals, fonts | ✅ | ✅ | RaTeX layout with MathJax fonts, rules and vector paths. |
-| Equation insert dialog with preview | ✅ | ✅ | Menu/dialog path also previews. |
-| Equation labels / numbering / cross-refs | ✅ | 🟡 | Labels in source preserved; `\label` stripped in preview; dedicated math-numbering UI pending. |
-| Math macros / matrix / aligned environments | ✅ | 🟡 | Parsed and passed through to LaTeX; preview support depends on RaTeX subset. |
-| Math toolbars/palettes | ✅ | ⬜ | Pending. |
+| Equation fill-in dialog with preview | ✅ | ✅ | Menu/dialog path also previews. |
+| Equation numbering / labels / math mutation (inline, display, eqnarray, align, alignat, flalign, gather, multline) | ✅ | 🟡 | Labels preserved and stripped in preview; dedicated number/mutate menus and math numbering UI missing. |
+| Math labels/cross-references (`eqref`) | ✅ | 🟡 | `eqref` supported; label/cross-ref editing in math pending. |
+| Array/matrix/cases/aligned/alignedat/gathered/split environments | ✅ | 🟡 | Source/exporter pass environments through; dedicated matrix/delimiter dialogs missing; preview subset depends on RaTeX. |
+| Math macros (definition, params, optional/greedy args) | ✅ | ⬜ | Not implemented. |
+| Math font styles/limits/spacing/CAS extern | ✅ | ⬜ | Menus/dialogs missing. |
+| Math toolbars/palettes (Greek, arrows, operators, relations, delimiters…) | ✅ | ⬜ | 45 LyX toolbar sets include extensive math palettes; LaTeXCraft has no math palette toolbar. |
 
 ## 5. Tables
 
 | Feature | LyX | LaTeXCraft state | Notes / next step |
 |---|---|---|---|
-| Insert table with row/column count | ✅ | ✅ | Insert dialog; inserted as its own Standard block. |
-| Editable bordered grid in place | ✅ | ✅ | Direct cell editing with rich cell blocks. |
-| Math inside table cells | ✅ | ✅ | **Fixed:** inline/display formulas live in cell blocks, rendered over placeholders; committed formulas survive cell editing and export. |
-| Add/remove rows and columns | ✅ | ✅ | Insert row above/below and column left/right at the current cell, delete current row/column, delete table; selected cell highlighted. Cell merge/split pending. |
-| Cell/column alignment and borders | ✅ | 🟡 | Preserved and partially exported; per-cell toolbar controls pending. |
-| Multi-paragraph cells / rich cell content | ✅ | 🟡 | Cell block model is rich; in-cell Enter/new paragraph UI pending. |
-| Table dialog (settings tabs) | ✅ | 🟡 | Rows/columns and initial column alignment; full LyX table settings tabs (borders/widths/valignment/merge) pending. |
+| Insert table (rows/columns/alignment) | ✅ | ✅ | Dialog with rows/columns/initial alignment; inserted as its own block. |
+| Editable bordered grid in place | ✅ | ✅ | Rich cell blocks with direct editing. |
+| Math inside table cells | ✅ | ✅ | Inline/display formulas live in cell blocks, render in place, survive editing and export. |
+| Add/delete row and column at selected cell | ✅ | ✅ | Insert above/below, left/right; delete current row/column; delete table; selected cell highlighted. |
+| Copy/move rows and columns | ✅ | ⬜ | Source `InsetTabular` supports copy row/col and move up/down/left/right; not yet exposed. |
+| Cell/column horizontal alignment (justify/left/center/right/decimal) | ✅ | 🟡 | Initial column alignment left/center/right; justify and decimal separator alignment missing. |
+| Vertical alignment (cell, row, table) | ✅ | 🟡 | Preserved in tags; no UI controls. |
+| Multicolumn / multirow / vertical offset | ✅ | ⬜ | Not implemented in model/UI (multirow package mention on export only). |
+| Cell rotation / table rotation | ✅ | ⬜ | Source supports 90°/custom rotation; pending. |
+| Borders (per-cell, inner/all, trim, formal/booktabs) | ✅ | 🟡 | Cell tags sync and export; no border toggles/booktabs/trim UI. |
+| Column widths (variable/custom/text length) | ✅ | 🟡 | Width tags preserved/exported partially; no width controls. |
+| Multi-page table (`longtable`, header/footer repeat) | ✅ | ⬜ | Pending. |
+| Table Settings dialog | ✅ | 🟡 | Basic insert dialog; full LyX table settings tabs (Table Settings/Borders/Multi-Page Table) pending. |
+| Table context menus (Math/Table/Rows & Columns) | ✅ | ⬜ | Pending. |
 
 ## 6. Graphics
 
@@ -95,48 +180,71 @@ Status legend: ✅ Done · 🟡 Partial · 🔒 Preserved (round-trip/export onl
 | Scale (%) | ✅ | ✅ | Live preview; exported as `scale=…`. |
 | Width / Height with units (`col%`, `cm`, `in`, `em`, …) | ✅ | ✅ | `col%` maps to `\columnwidth` as in LyX. |
 | Maintain aspect ratio | ✅ | ✅ | Fit within width/height; exports `keepaspectratio`. |
-| Rotation angle and origin | ✅ | ✅ | Counter-clockwise angle, all LyX origin choices; preview rotates; exports `angle`/`origin`. |
-| Clip to bounding box / Bounding box | ✅ | ✅ | Fields + "Get from File" for raster sizes; exports `clip`/`bb=…`. PDF bounding-box extraction pending. |
+| Rotation angle/origin + rotate-after-scaling | ✅ | 🟡 | Angle/origin implemented and preview rotates; `scaleBeforeRotation` preserved in options but no UI toggle. |
+| Clip to coordinates / Bounding box / Get from File | ✅ | ✅ | Fields + Get from File for raster sizes; exports `clip`/`bb`; PDF bbox extraction pending. |
 | Draft mode | ✅ | ✅ | Preview badge and transparent frame; exports `draft`. |
 | LaTeX options (`special`) | ✅ | ✅ | Preserved/appended to `\includegraphics` options. |
-| Graphics group (`groupId`) | ✅ | 🟡 | Stored/edited, exported/preserved; live group syncing pending. |
-| LyX display scale (`lyxscale`) | ✅ | ✅ | Affects editor preview only, matching LyX. |
-| External editing / image conversion | ✅ | 🟡 | Not wired to editor; placeholders explain unavailable previews. |
+| Graphics groups (picker + open new group) | ✅ | 🟡 | Group stored/edited as text and preserved; no group picker/new-group actions or syncing. |
+| LyX screen scale (`lyxscale`) | ✅ | ✅ | Affects editor preview only, matching LyX. |
+| Invert colors in dark mode | ✅ | ⬜ | Source `GraphicsUi.ui` option missing. |
+| Edit externally / image conversion | ✅ | 🟡 | Not wired to editor; placeholders explain unavailable previews. |
 
-## 7. Insets, fields and cross-references
+## 7. Insets, fields, references and cross-references
 
 | Feature | LyX | LaTeXCraft state | Notes / next step |
 |---|---|---|---|
 | Hyperlink / URL | ✅ | ✅ | Insert dialogs; `\href`/`\url` export and round-trip. |
-| Label | ✅ | ✅ | Insert dialog; `\label`; click-to-edit pending. |
-| Cross-reference (`ref`, `pageref`, `eqref`) | ✅ | ✅ | Dialog lists document labels, offers ref/pageref/eqref/nameref/vref/prettyref; export/round-trip. Click-to-edit pending. |
-| Citation / bibliography | ✅ | 🟡 | Key list parsed from referenced `.bib` files, multi-key selection and citep/citet/citealt/citealp/citeauthor/citeyear commands + optional after note; citation manager/natbib style UI pending. |
+| Label | ✅ | 🟡 | Insert dialog and `\label`; no click-to-edit/copy-as-reference/Go-to-label action. |
+| Cross-reference | ✅ | 🟡 | Label list + formats ref/pageref/eqref/nameref/vref/prettyref; source adds (ref), page, on-page, formatted, label-only, plural/caps/noprefix/nolink toggles, filter/sort/group. |
+| Citation / bibliography | ✅ | 🟡 | `.bib` key list, multi-key, citep/citet/…, optional after note; missing before text, literal, force upcase/all authors, reorder/filter, citation style, natbib/biblatex/jurabib engines and Bib(la)TeX manager. |
 | Table of Contents | ✅ | ✅ | `\tableofcontents` insert. |
-| Footnote / marginal note / LyX note | ✅ | 🟡 | Insert/render/export/round-trip; in-place editing of inset content pending. |
+| Float lists / list of listings / index & nomenclature lists | ✅ | 🟡 | Print index/nomenclature inserts exist; float list and list-of-listings inserts missing. |
+| Footnote / marginal note / LyX note | ✅ | 🟡 | Insert/render/export/round-trip; in-place editing pending. |
+| Note variants (LyX Note, Comment, Greyed Out) | ✅ | 🟡 | Note/unknown variants preserved; insert dialog lacks Comment/Greyed out types. |
 | TeX code (ERT) | ✅ | ✅ | Insert dialog, preserved and exported raw (`Ctrl+L`). |
-| Include / input file | ✅ | 🟡 | Include vs Input selection, export/asset collection; file browser and subdocument preview pending. |
-| Float (figure/table) + caption | ✅ | 🟡 | Float dialog with figure/table, content and Caption inset; correct default placement export; in-place nested editing pending. |
-| Box (framed/frameless) | ✅ | 🟡 | Box dialog with Frameless/Boxed/Shaded/Simple and content; parsed/preserved/exported; in-place nested editing pending. |
+| Include / Input | ✅ | 🟡 | Include vs Input selection, export/asset collection; Verbatim, Program Listing/Listings, listing params, preview and file browser pending. |
+| External Material | ✅ | ⬜ | Templates for external converters missing. |
+| Float (figure/table) + caption | ✅ | 🟡 | Float dialog with figure/table, content and Caption inset; default placement export fixed; missing placement/alignment/span/sideways settings and in-place nested editing. |
+| Wrapped floats (figure/table) | ✅ | ⬜ | `InsetWrap`/Wrap dialog missing. |
+| Box | ✅ | 🟡 | All eight LyX box variants (Frameless, Boxed, Framed, ovalbox, Ovalbox, Shadowbox, Shaded, Doublebox) are selectable and export matching LaTeX macros/packages. Width/height/inner-box/page-break/alignment/decoration/color controls and in-place content editing still pending. |
 | Flex insets | ✅ | 🔒 | Emph/Bold/Noun/Code/URL flex export; generic Flex preserved. |
-| Index / nomenclature | ✅ | ✅ | Index entry, nomenclature entry, print-index and print-nomenclature inserts; parser/exporter support. |
-| Phantom, horizontal/vertical space, newline | ✅ | 🟡 | Space dialog (protected/interword/thin/med/thick/negative/enskip/quad/qquad/hfill/custom hspace) with LyX-compatible export; VSpace/phantom UI pending. |
-| Branches | ✅ | 🔒 | Unknown/branch insets preserved; management dialog pending. |
+| Branch | ✅ | 🔒 | Branch insets/options preserved; branch manager/insert dialog and output filtering missing. |
+| Index entry and properties | ✅ | 🟡 | Basic term entry + print index; subentry/sortkey/see/seealso macros, index list/page range/format/custom commands missing. |
+| Nomenclature entry/list | ✅ | 🟡 | Symbol/description entry + print nomenclature; sort-as/literal/list indentation/custom width options missing. |
+| Info insets (date/time/moddate/fixed, buffer/VCS/version info) | ✅ | ⬜ | Source defines 17 info types; none exposed in UI yet. |
+| Counter values / Counter inset | ✅ | ⬜ | Missing. |
+| Phantom (Phantom/HPhantom/VPhantom) | ✅ | 🟡 | `Phantom` preserved/exported; H/V variants not exported and no insert UI. |
+| Space / Horizontal space / Line | ✅ | ✅ | Space dialog covers all 23 LyX space kinds (normal/protected/visible/thin/medium/thick/negative/quad/qquad/enspace/enskip/fills/protected fills/custom/protected custom) with matching LaTeX; Horizontal Line dialog exports `\rule[offset]{width}{height}` with `line%` units. |
+| Vertical space | ✅ | ✅ | VSpace dialog with default/small/medium/big/half-line/line/vfill/custom, Protect option, matching LyX LaTeX output (`\smallskip{}` vs `\vspace*{\smallskipamount}` etc.). |
+| Newline / Newpage / Page break / Clear page / No page break | ✅ | ✅ | Newline and linebreak (`\linebreak{}`) plus all five Newpage kinds (`newpage`, `pagebreak`, `nopagebreak`, `clearpage`, `cleardoublepage`) insert from the menu, round-trip as `Newpage` insets and export matching LaTeX. |
+| Script insets (superscript/subscript) | ✅ | ⬜ | Missing. |
+| Listings / Program Listing inset | ✅ | ⬜ | Missing. |
+| Preview inset | ✅ | ⬜ | Missing. |
+| IPA insets / extension characters | ✅ | ⬜ | Missing. |
 
 ## 8. Document settings, view and application
 
 | Feature | LyX | LaTeXCraft state | Notes / next step |
 |---|---|---|---|
-| Document class, language, paper, font size | ✅ | ✅ | Settings dialog; export and header updated. |
-| Preamble editing | ✅ | ✅ | Inserted verbatim in `.lyx` header and `.tex`. |
-| Engine selection (Auto/pdfLaTeX/XeLaTeX/LuaLaTeX) | ✖/partial | ✅ | Desktop-specific convenience; auto selects XeLaTeX for non-TeX fonts. |
-| Geometry/margins, orientation, spacing | ✅ | ✅ | Tabbed Document Settings (Class, Fonts & Language, Page Layout, LaTeX & Output); custom margins → `geometry` with `\geometry{...}` matching LyX, orientation, setspace line spacing. |
-| Outline pane | ✅ | ✅ | Headings with depth, click to jump. |
-| Source code preview pane | ✅ | ✅ | Live exported LaTeX view. |
-| Messages / LaTeX log pane | ✅ | ✅ | Compile output and errors. |
+| Document class selection | ✅ | ✅ | Class list in Document Settings. |
+| 22 LyX Document Settings panels | ✅ | 🟡 | Implemented 4 combined tabs: Class, Fonts & Language, Page Layout (margins/orientation/spacing), LaTeX & Output (engine/preamble). Missing: Child Documents, Modules, Local Layout, Text Layout, Colors, Change Tracking, Numbering & TOC, Bibliography, Indexes, PDF Properties, Math Options, Float Settings, Listings, Bullets, Branches, Output details. |
+| Class defaults / save as document defaults | ✅ | ⬜ | Pending. |
+| Fonts (families, encoding, true small caps, old-style figures, scale, options, microtype, non-TeX fonts) | ✅ | 🟡 | Base size and header preservation; non-TeX font switching via header/engine; rich Fonts panel missing. |
+| Page Layout (paper sizes A0–C6/JIS, custom width/height, two-sided, pagestyle) | ✅ | 🟡 | Common sizes + orientation + spacing; custom sizes, two-sided, pagestyle missing. |
+| Page Margins (default class margins vs top/bottom/inner/outer/headsep/headheight/footskip/columnsep) | ✅ | 🟡 | Custom left/right/top/bottom margins export via `geometry`; inner/outer/head/foot/column settings missing. |
+| Language (language, encoding/inputenc, babel/polyglossia package, quote style) | ✅ | 🟡 | Language combo + babel export; encoding/quote-style/package UI missing. |
+| Colors, Numbering & TOC, Bibliography, Indexes, PDF Properties, Math Options, Float Settings, Bullets, Branches, Listings, Output, Local Layout | ✅ | ⬜ | Panels missing; header fields preserved. |
+| Outline / Code Preview / Messages panes | ✅ | ✅ | All three implemented. |
+| Split view / tabs / multiple documents | ✅ | 🟡 | Single document tab; split view and multiple open documents missing. |
+| Open All / Close All Insets | ✅ | ⬜ | Insets are rendered inline without LyX collapse/open state. |
+| Toolbars (45 sets, math palettes, table toolbar, review, VCS, command buffer) | ✅ | 🟡 | Two fixed icon rows with core commands; no toolbar chooser/icon-size/auto math/table/review toolbars or minibuffer. |
+| Menus / context menus (376 menu commands, 61 contexts) | ✅ | 🟡 | File/Edit/View/Insert/Navigate/Document/Tools/Help menus exist; many commands missing and no inset context menus. |
+| Default CUA shortcuts | ✅ | 🟡 | Core shortcuts implemented; many math/table/editing commands missing. |
 | Statistics dialog | ✅ | ✅ | Paragraphs, words, characters, headings, formulas, tables, graphics, notes. |
-| Menus/toolbars/icons/shortcuts | ✅ | 🟡 | File/Edit/View/Insert/Navigate/Document/Tools/Help; two icon rows; default CUA shortcuts. Full LyX toolbar catalogue pending. |
+| Preferences (15+ panels), Reconfigure | ✅ | ⬜ | Not implemented. |
+| Check TeX, TeX Information, Compare documents, Thesaurus, Spellchecker | ✅ | ⬜ | Not implemented. |
+| Help manuals (Intro, Tutorial, User's Guide, Additional, Embedded Objects, Math, Customization, Shortcuts, LFUNs, LaTeXConfig) | ✅ | 🟡 | About + shortcut list; embedded LyX manuals missing. |
 | Dark theme / zoom / fullscreen | ✅ | ✅ | Theme remap, 50–200% zoom, F11. |
-| Preferences / file formats / spellchecker settings | ✅ | ⬜ | Not implemented. |
 | Web edition | — | ✅ | Save `.lyx`; export `.tex`/`.zip`; PDF compile desktop-only. |
 
 ## 9. Compatibility and fidelity
@@ -145,13 +253,44 @@ Status legend: ✅ Done · 🟡 Partial · 🔒 Preserved (round-trip/export onl
 |---|---|---|
 | `.lyx` round-trip including unknown header fields and insets | ✅ | Integration tests; LyX 2.4.3 opens generated files. |
 | LaTeX export matches LyX 2.4.3 for graphics options | ✅ | Compared `bb`, `draft`, `clip`, `scale`, `width`, `height`, `keepaspectratio`, `angle`, `origin`, `special` against `lyx -e latex`. |
+| Geometry/margins/line spacing export | ✅ | Mirrors LyX 2.4.3 `geometry`/`setspace` output. |
 | Table with math saved as `.lyx` and opened in LyX | ✅ | Verified with a `\frac`/superscript cell formula and pdflatex compile. |
 | Web build compiles to `wasm32-unknown-unknown` | ✅ | Checked in release/test workflow. |
+
+## Implementation checklist (source-audited backlog)
+
+Use this as the working checklist; update the matrix row when an item is done.
+
+### A. High-value corrections from the source audit
+- [x] Replace placeholder Box variant "Simple" with LyX's real variants (`Frameless`, `Boxed`, `Framed`, `ovalbox`, `Ovalbox`, `Shadowbox`, `Shaded`, `Doublebox`) and export the matching LaTeX macros.
+- [ ] Add Box size/alignment/decoration controls and nested content editing.
+- [ ] Ref dialog: add (reference), page, on-page, formatted, label-only formats; Plural, Capitalized, No Prefix, No Hyperlink toggles; filter/sort/group/Go-to-label.
+- [ ] Citation dialog: text before, literal, force upcasing, all authors, reorder/filter/style; cite-engine settings.
+- [ ] Include dialog: Verbatim, Program Listing/Listings, label/caption/parameters, bypass validation, preview.
+- [ ] Table: copy/move row/column, justify/decimal alignment, vertical alignment, border/all/inner/trim toggles, booktabs, widths, rotation, multicolumn/multirow, longtable.
+- [x] Space dialog: complete the remaining LyX space kinds; add VSpace, Horizontal Line, Phantom/HPhantom/VPhantom.
+- [x] Add Newpage/pagebreak/clearpage/cleardoublepage/nopagebreak insert actions and export.
+- [ ] Add Note variants (Comment, Greyed Out), Branch manager/inset, Info/date-time fields, Counter values.
+- [ ] Graphics: invert colors in dark mode, graphics group picker/new group, rotate-after-scaling toggle.
+- [ ] Character/Paragraph: language + no-spellcheck, immediate apply, Paragraph Settings dialog.
+- [ ] Document Settings: remaining 18 LyX panels (at least Fonts, Text Layout, Margins, Language, Numbering, Bibliography, Math Options, Output, LaTeX Preamble details).
+- [ ] Add Verbatim/Listings, External Material, Wrap floats, Script insets, IPA, Preview, Symbols dialog.
+- [ ] Add Math matrix/delimiter dialogs, mutate/number menus, macros, font styles, toolbars.
+- [ ] Add context menus, toolbar sets, split view, multiple documents, Find advanced, change tracking, spellchecker/thesaurus/check TeX/compare/preferences.
+
+### B. Files/insets/features already compatible
+- [x] `.lyx` parse/write preserving headers and unknown insets.
+- [x] Table cell math fix (inline/display formulas in cells).
+- [x] LyX-style graphics dialog/options/preview and matching LaTeX output.
+- [x] Unsaved-changes prompts; geometry/margins/line spacing; citation/ref/include/index/nomenclature/space/box/float/text-properties dialogs.
+- [x] Checklist A batch 1: all LyX box variants with exports; all 23 space kinds; VSpace/Phantom/Horizontal Line dialogs and exports; all Newpage/page-break insets with `.lyx` round-trip and menu actions.
 
 ## Update log (step by step)
 
 - **Step 1 — Table math fix + graphics parity baseline.** Rich table cell blocks (formulas, formatting and graphics live inside cell blocks instead of flattened cell text); inline formula insertion/editing routes to the focused cell. Graphics inset gains typed LyX option helpers, LyX-compatible LaTeX option ordering/units, a three-tab dialog with live preview/browse, in-page image rendering (rotation, scale, width/height, draft, clipping fields), raster decoding/caching for desktop and web, and asset caching for zip export. Credits to LyX added to CONTRIBUTORS/README.
 - **Step 2 — Table editing controls and LyX-style document safety.** Insert/delete rows and columns at the selected cell, selected-cell highlight, initial table column alignment; unsaved-changes prompts on New/Open/Quit/window-close; fixed duplicate default header/inputenc lines and LyX `italic` shape parity; added tests for table cell math, graphics options/round-trip and geometry/float/citation export.
 - **Step 3 — LyX dialog and inset parity batch.** Rich label/reference/citation/include/space/index/nomenclature/box/float dialogs; comma-separated `.bib` key browser and citation command choices; Edit → Text Properties dialog with character formats and size rendering; tabbed Document Settings with margins/geometry/orientation/line spacing and corrected float placement/space/nomenclature LaTeX export. Box/Float insert content is preserved/exported; in-place editing of nested inset text is the next UI step.
+- **Step 4 — Downloaded and audited LyX 2.4.3 source.** Extracted the official 2.4.3 tarball (SHA-256 recorded above), inspected `src/insets`, the 94 Qt `.ui` forms, `lib/ui/stdmenus.inc`, `stdtoolbars.inc`, `stdcontext.inc`, layouts/modules/cite engines and binding files. Rewrote this matrix from the source evidence, corrected over-optimistic statuses (Character, Paragraph, Reference, Citation, Include, Box, Document Settings, Page Layout, Tables, Graphics), and added a source-audited implementation checklist. Next work starts at checklist A.
+- **Step 5 — Checklist A batch 1 (space/page/box/phantom/line).** Implemented all eight LyX Box variants with matching LaTeX packages/macros; completed all 23 LyX Space kinds; added VSpace, Phantom/HPhantom/VPhantom and Horizontal Line dialogs plus matching LaTeX export; added Newpage/pagebreak/nopagebreak/clearpage/cleardoublepage parsing, writing, export and insert menu actions; added core round-trip/export tests. Updated matrix and checklist.
 
-<!-- Keep this matrix updated whenever a feature moves between ⬜/🟡/🔒/✅. -->
+<!-- Keep this matrix and checklist updated whenever a feature moves between ⬜/🟡/🔒/✅. -->

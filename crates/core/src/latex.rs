@@ -424,9 +424,12 @@ impl Exporter {
             Inline::Space { kind, length, .. } => space_tex(kind, length.as_deref()),
             Inline::Quotes { kind, .. } => quote_tex(kind).to_string(),
             Inline::Newline { kind } => match kind.as_str() {
-                "linebreak" => "\\\\*".to_string(),
+                "linebreak" => "\\linebreak{}".to_string(),
                 "newpage" => "\\newpage{}".to_string(),
                 "pagebreak" => "\\pagebreak{}".to_string(),
+                "nopagebreak" => "\\nopagebreak{}".to_string(),
+                "clearpage" => "\\clearpage{}".to_string(),
+                "cleardoublepage" => "\\cleardoublepage{}".to_string(),
                 _ => "\\\\".to_string(),
             },
             Inline::Command(cmd) => command_tex(cmd, self),
@@ -456,10 +459,33 @@ impl Exporter {
             }
             "Box" => {
                 let text = self.nested_inline_text(&n.blocks);
-                if n.variant().contains("Boxed") {
-                    format!("\\fbox{{{text}}}")
-                } else {
-                    text
+                match n.variant() {
+                    "Boxed" => format!("\\fbox{{{text}}}"),
+                    "Framed" => {
+                        self.uses.insert("framed");
+                        format!("\\begin{{framed}}\n{text}\n\\end{{framed}}")
+                    }
+                    "ovalbox" => {
+                        self.uses.insert("fancybox");
+                        format!("\\ovalbox{{{text}}}")
+                    }
+                    "Ovalbox" => {
+                        self.uses.insert("fancybox");
+                        format!("\\Ovalbox{{{text}}}")
+                    }
+                    "Shadowbox" => {
+                        self.uses.insert("fancybox");
+                        format!("\\shadowbox{{{text}}}")
+                    }
+                    "Shaded" => {
+                        self.uses.insert("framed");
+                        format!("\\begin{{shaded}}\n{text}\n\\end{{shaded}}")
+                    }
+                    "Doublebox" => {
+                        self.uses.insert("fancybox");
+                        format!("\\doublebox{{{text}}}")
+                    }
+                    _ => text,
                 }
             }
             "Float" => {
@@ -494,13 +520,15 @@ impl Exporter {
                 )
             }
             "Caption" => format!("\\caption{{{}}}", self.nested_inline_text(&n.blocks)),
-            "Phantom" => format!("\\phantom{{{}}}", self.nested_inline_text(&n.blocks)),
-            "VSpace" => match n.variant() {
-                "smallskip" => "\\smallskip{}".to_string(),
-                "medskip" => "\\medskip{}".to_string(),
-                "bigskip" => "\\bigskip{}".to_string(),
-                _ => String::new(),
-            },
+            "Phantom" => {
+                let text = self.nested_inline_text(&n.blocks);
+                match n.variant() {
+                    "HPhantom" => format!("\\hphantom{{{text}}}"),
+                    "VPhantom" => format!("\\vphantom{{{text}}}"),
+                    _ => format!("\\phantom{{{text}}}"),
+                }
+            }
+            "VSpace" => vspace_tex(&n.variant()),
             "Index" => format!("\\index{{{}}}", self.nested_inline_text(&n.blocks)),
             "Argument" => self.nested_inline_text(&n.blocks),
             _ => self.nested_inline_text(&n.blocks),
@@ -641,6 +669,17 @@ impl Exporter {
         if self.uses.contains("multirow") {
             out.push_str("\\usepackage{multirow}\n");
             out.push_str("\\usepackage{array}\n");
+        }
+        if self.uses.contains("fancybox") {
+            out.push_str("\\usepackage{fancybox}\n");
+        }
+        if self.uses.contains("framed") {
+            out.push_str("\\usepackage{color}\n");
+            out.push_str("\\usepackage{framed}\n");
+        }
+        if !self.uses.contains("framed") && self.body.contains("\\begin{shaded}") {
+            out.push_str("\\usepackage{color}\n");
+            out.push_str("\\usepackage{framed}\n");
         }
         out.push_str("\\usepackage{hyperref}\n");
         if let Some(lang) = self.babel_language_real() {
@@ -844,25 +883,96 @@ fn special_char_tex(name: &str, ex: &mut Exporter) -> String {
     }
 }
 
+fn vspace_tex(variant: &str) -> String {
+    let mut tokens = variant.split_whitespace();
+    let kind = tokens.next().unwrap_or("");
+    let keep = tokens.any(|t| t == "keep");
+    let wrap = |body: &str| {
+        if keep {
+            format!("\\vspace*{{{body}}}")
+        } else if body.ends_with("skipamount") {
+            format!("\\vspace{{\\{body}}}")
+        } else {
+            // For the skip macros, ordinary (non-protected) forms are the standard macros.
+            match body {
+                "\\smallskipamount" => "\\smallskip{}".to_string(),
+                "\\medskipamount" => "\\medskip{}".to_string(),
+                "\\bigskipamount" => "\\bigskip{}".to_string(),
+                _ => format!("\\vspace{{{body}}}"),
+            }
+        }
+    };
+    match kind {
+        "smallskip" => {
+            if keep {
+                "\\vspace*{\\smallskipamount}".to_string()
+            } else {
+                "\\smallskip{}".to_string()
+            }
+        }
+        "medskip" => {
+            if keep {
+                "\\vspace*{\\medskipamount}".to_string()
+            } else {
+                "\\medskip{}".to_string()
+            }
+        }
+        "bigskip" => {
+            if keep {
+                "\\vspace*{\\bigskipamount}".to_string()
+            } else {
+                "\\bigskip{}".to_string()
+            }
+        }
+        "defskip" => wrap("\\parskip"),
+        "halfline" => wrap(".5\\baselineskip"),
+        "fullline" => wrap("\\baselineskip"),
+        "vfill" => {
+            if keep {
+                "\\vspace*{\\fill}".to_string()
+            } else {
+                "\\vfill{}".to_string()
+            }
+        }
+        "" => String::new(),
+        other => wrap(other),
+    }
+}
+
 fn space_tex(kind: &str, length: Option<&str>) -> String {
     let k = kind.trim();
     match k {
         "~" => "~".to_string(),
+        "\\space{}" | "space" => "\\ ".to_string(),
+        "\\textvisiblespace{}" | "textvisiblespace" => "\\textvisiblespace{}".to_string(),
         "\\thinspace{}" | "thinspace" => "\\,".to_string(),
         "\\medspace{}" | "medspace" => "\\:".to_string(),
         "\\thickspace{}" | "thickspace" => "\\;".to_string(),
-        "\\negthinspace{}" | "negthinspace" => "\\!".to_string(),
+        "\\negthinspace{}" | "negthinspace" => "\\negthinspace{}".to_string(),
         "\\negmedspace{}" | "negmedspace" => "\\negmedspace{}".to_string(),
         "\\negthickspace{}" | "negthickspace" => "\\negthickspace{}".to_string(),
-        "\\enskip{}" | "enskip" => "\\enskip{}".to_string(),
         "\\quad{}" | "quad" => "\\quad{}".to_string(),
         "\\qquad{}" | "qquad" => "\\qquad{}".to_string(),
+        "\\enspace{}" | "enspace" => "\\enspace{}".to_string(),
+        "\\enskip{}" | "enskip" => "\\enskip{}".to_string(),
         "\\hfill{}" | "hfill" => "\\hfill{}".to_string(),
+        "\\hspace*{\\fill}" => "\\hspace*{\\fill}".to_string(),
         "\\dotfill{}" | "dotfill" => "\\dotfill{}".to_string(),
         "\\hrulefill{}" | "hrulefill" => "\\hrulefill{}".to_string(),
-        "\\textvisiblespace{}" | "textvisiblespace" => "\\textvisiblespace{}".to_string(),
+        "\\leftarrowfill{}" => "\\leftarrowfill{}".to_string(),
+        "\\rightarrowfill{}" => "\\rightarrowfill{}".to_string(),
+        "\\upbracefill{}" => "\\upbracefill{}".to_string(),
+        "\\downbracefill{}" => "\\downbracefill{}".to_string(),
+        "\\hspace{}" | "\\hspace*{}" => {
+            let starred = k.contains('*');
+            let len = length.unwrap_or("1em").trim();
+            if starred {
+                format!("\\hspace*{{{len}}}")
+            } else {
+                format!("\\hspace{{{len}}}")
+            }
+        }
         k if k.contains("hspace") => match length {
-            Some(l) if l.trim() == "\\fill" => "\\hspace*{\\fill}".to_string(),
             Some(l) => format!("\\hspace*{{{l}}}"),
             None => "\\hspace*{1em}".to_string(),
         },
@@ -966,7 +1076,29 @@ fn command_tex(cmd: &CommandInset, ex: &mut Exporter) -> String {
         }
         "index_print" => "\\printindex".to_string(),
         "nomencl_print" => "\\printnomenclature".to_string(),
-        "line" => String::new(),
+        "line" => {
+            let offset = cmd.unquoted("offset").unwrap_or_default();
+            let width = crate::model::lyx_length_to_tex(&cmd.unquoted("width").unwrap_or_default());
+            let height =
+                crate::model::lyx_length_to_tex(&cmd.unquoted("height").unwrap_or_default());
+            let width = if width.is_empty() {
+                "\\linewidth".to_string()
+            } else {
+                width
+            };
+            let height = if height.is_empty() {
+                "1pt".to_string()
+            } else {
+                height
+            };
+            let off = offset.trim();
+            if off.is_empty() || off == "0pt" || off == "0bp" || off == "0ex" {
+                format!("\\rule{{{width}}}{{{height}}}")
+            } else {
+                let off = crate::model::lyx_length_to_tex(off);
+                format!("\\rule[{off}]{{{width}}}{{{height}}}")
+            }
+        }
         _ => String::new(),
     }
 }

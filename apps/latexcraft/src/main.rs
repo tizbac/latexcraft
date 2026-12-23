@@ -31,7 +31,7 @@ impl NativePlatform {
 impl Platform for NativePlatform {
     fn request_open(&mut self, _ctx: &eframe::egui::Context) {
         let picked = rfd::FileDialog::new()
-            .add_filter("LyX document", &["lyx"])
+            .add_filter("LaTeXCraft document", &["lyx"])
             .add_filter("LaTeX source", &["tex"])
             .add_filter("All files", &["*"])
             .pick_file();
@@ -94,7 +94,7 @@ impl Platform for NativePlatform {
         bytes: &[u8],
     ) -> Result<Option<PathBuf>, String> {
         let (name, exts): (&str, &[&str]) = match format {
-            SaveFormat::Lyx => ("LyX document", &["lyx"]),
+            SaveFormat::Lyx => ("LaTeXCraft document", &["lyx"]),
             SaveFormat::Tex => ("LaTeX source", &["tex"]),
             SaveFormat::Zip => ("LaTeX project archive", &["zip"]),
             SaveFormat::Pdf => ("PDF document", &["pdf"]),
@@ -189,7 +189,7 @@ fn main() -> eframe::Result {
             }
             "--help" | "-h" => {
                 println!(
-                    "LaTeXCraft — LyX-style document processor\nUsage: latexcraft [--engine auto|pdflatex|xelatex|lualatex] [file.lyx|file.tex]"
+                    "LaTeXCraft — document processor\nUsage: latexcraft [--engine auto|pdflatex|xelatex|lualatex] [file.lyx|file.tex]"
                 );
                 return Ok(());
             }

@@ -247,6 +247,12 @@ impl<'a> BodyParser<'a> {
                     kind: rest.to_string(),
                 })
             }
+            "Newpage" => {
+                self.collect_inset_body();
+                Ok(Inline::Newline {
+                    kind: rest.to_string(),
+                })
+            }
             "Formula" => {
                 let body = self.collect_inset_body();
                 let mut parts: Vec<String> = Vec::new();
@@ -746,7 +752,15 @@ fn write_inline(run: &Inline, cur: &mut CharFmt, out: &mut String) {
             out.push_str(&format!("\\begin_inset Quotes {kind}\n\\end_inset\n"));
         }
         Inline::Newline { kind } => {
-            out.push_str(&format!("\\begin_inset Newline {kind}\n\\end_inset\n"));
+            let inset = if matches!(
+                kind.as_str(),
+                "newpage" | "pagebreak" | "nopagebreak" | "clearpage" | "cleardoublepage"
+            ) {
+                "Newpage"
+            } else {
+                "Newline"
+            };
+            out.push_str(&format!("\\begin_inset {inset} {kind}\n\\end_inset\n"));
         }
         Inline::Command(cmd) => {
             out.push_str(&format!("\\begin_inset CommandInset {}\n", cmd.kind));
