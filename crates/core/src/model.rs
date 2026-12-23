@@ -403,6 +403,67 @@ impl Header {
         });
     }
 
+    /// Whether a branch is selected in the header (None if undefined).
+    pub fn branch_selected(&self, name: &str) -> Option<bool> {
+        let mut in_branch = false;
+        let mut current = String::new();
+        let mut selected = false;
+        for line in &self.lines {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("\\branch ") {
+                in_branch = true;
+                current = rest.trim().to_string();
+                selected = false;
+            } else if in_branch && t.starts_with("\\selected ") {
+                selected = t.trim_start_matches("\\selected ").trim() == "true";
+            } else if in_branch && t == "\\end_branch" {
+                if current == name {
+                    return Some(selected);
+                }
+                in_branch = false;
+            }
+        }
+        None
+    }
+
+    /// Add a branch definition if missing, or update its selected state.
+    pub fn ensure_branch(&mut self, name: &str, selected: bool) {
+        let mut i = 0usize;
+        while i < self.lines.len() {
+            let t = self.lines[i].trim();
+            if let Some(rest) = t.strip_prefix("\\branch ") {
+                if rest.trim() == name {
+                    let mut j = i + 1;
+                    while j < self.lines.len() && self.lines[j].trim() != "\\end_branch" {
+                        if self.lines[j].trim_start().starts_with("\\selected ") {
+                            self.lines[j] =
+                                format!("\\selected {}", if selected { "true" } else { "false" });
+                            break;
+                        }
+                        j += 1;
+                    }
+                    return;
+                }
+            }
+            i += 1;
+        }
+        let pos = self
+            .lines
+            .iter()
+            .position(|l| l.trim() == "\\end_header")
+            .unwrap_or(self.lines.len());
+        let block = [
+            format!("\\branch {name}"),
+            format!("\\selected {}", if selected { "true" } else { "false" }),
+            "\\filename_suffix 0".to_string(),
+            "\\color #008000 #008000".to_string(),
+            "\\end_branch".to_string(),
+        ];
+        for (offset, line) in block.into_iter().enumerate() {
+            self.lines.insert(pos + offset, line);
+        }
+    }
+
     /// The preamble block between `\begin_preamble` and `\end_preamble`, if any.
     pub fn preamble(&self) -> Option<String> {
         let mut out = Vec::new();
@@ -1473,6 +1534,11 @@ impl Inline {
                     "[bibliography:{}]",
                     c.unquoted("bibfiles").unwrap_or_default()
                 ),
+                "counter" => format!(
+                    "[counter {}: {}]",
+                    c.unquoted("counter").unwrap_or_default(),
+                    c.unquoted("LatexCommand").unwrap_or_default()
+                ),
                 other => format!("[{other}]"),
             },
             Inline::Graphics(g) => format!("[graphic: {}]", g.filename().unwrap_or_default()),
@@ -1491,6 +1557,27 @@ impl Inline {
                 "Phantom" => {
                     format!("[phantom {}: {}]", n.variant(), nested_plain(n).trim())
                 }
+                "Info" => {
+                    let ty = n
+                        .raw_body
+                        .iter()
+                        .find_map(|l| l.trim().strip_prefix("type").map(str::trim))
+                        .unwrap_or("")
+                        .trim_matches('"');
+                    let arg = n
+                        .raw_body
+                        .iter()
+                        .find_map(|l| l.trim().strip_prefix("arg").map(str::trim))
+                        .unwrap_or("")
+                        .trim_matches('"');
+                    if arg.is_empty() {
+                        format!("[info: {ty}]")
+                    } else {
+                        format!("[info: {ty} {arg}]")
+                    }
+                }
+                "Branch" => format!("[branch {}: {}]", n.variant(), nested_plain(n).trim()),
+                "Wrap" => format!("[wrap {}: {}]", n.variant(), nested_plain(n).trim()),
                 "Caption" => format!("[caption: {}]", nested_plain(n).trim()),
                 "Float" => format!("[float {}: {}]", n.variant(), nested_plain(n).trim()),
                 "Box" => format!("[box {}: {}]", n.variant(), nested_plain(n).trim()),

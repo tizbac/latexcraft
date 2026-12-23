@@ -147,6 +147,10 @@ pub enum DialogKind {
     Line,
     TextProperties,
     Paragraph,
+    Info,
+    Counter,
+    Branch,
+    Wrap,
     UnsavedChanges {
         action: UnsavedAction,
     },
@@ -364,6 +368,24 @@ pub struct LatexApp {
     pub para_spacing_value: String,
     pub para_label_width: String,
     pub para_noindent: bool,
+    pub info_type: String,
+    pub info_arg: String,
+    pub info_format: String,
+    pub counter_action: String,
+    pub counter_name: String,
+    pub counter_value: String,
+    pub counter_lyxonly: bool,
+    pub branch_name: String,
+    pub branch_inverted: bool,
+    pub branch_selected: bool,
+    pub branch_content: String,
+    pub wrap_kind: String,
+    pub wrap_placement: String,
+    pub wrap_width: String,
+    pub wrap_overhang: String,
+    pub wrap_lines: i32,
+    pub wrap_content: String,
+    pub wrap_caption: String,
     pub tex_code: String,
     pub note_text: String,
     pub table_rows: usize,
@@ -553,6 +575,24 @@ impl LatexApp {
             para_spacing_value: String::new(),
             para_label_width: String::new(),
             para_noindent: false,
+            info_type: "date".to_string(),
+            info_arg: "ISO".to_string(),
+            info_format: "ISO".to_string(),
+            counter_action: "set".to_string(),
+            counter_name: "section".to_string(),
+            counter_value: "1".to_string(),
+            counter_lyxonly: false,
+            branch_name: String::new(),
+            branch_inverted: false,
+            branch_selected: true,
+            branch_content: String::new(),
+            wrap_kind: "figure".to_string(),
+            wrap_placement: "l".to_string(),
+            wrap_width: "40col%".to_string(),
+            wrap_overhang: "0cm".to_string(),
+            wrap_lines: 0,
+            wrap_content: String::new(),
+            wrap_caption: String::new(),
             tex_code: String::new(),
             note_text: String::new(),
             table_rows: 3,
@@ -1986,6 +2026,13 @@ impl LatexApp {
                             "",
                             Action::OpenDialog(DialogKind::Paragraph),
                         );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Counter Value…",
+                            "",
+                            Action::OpenDialog(DialogKind::Counter),
+                        );
                     });
                     ui.menu_button("View", |ui| {
                         let outline_label = if self.show_outline {
@@ -2161,6 +2208,13 @@ impl LatexApp {
                             Self::menu_item(
                                 ui,
                                 actions,
+                                "Info Field…",
+                                "",
+                                Action::OpenDialog(DialogKind::Info),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
                                 "Index Entry…",
                                 "",
                                 Action::OpenDialog(DialogKind::Index),
@@ -2199,6 +2253,13 @@ impl LatexApp {
                         Self::menu_item(
                             ui,
                             actions,
+                            "Branch…",
+                            "",
+                            Action::OpenDialog(DialogKind::Branch),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
                             "Table…",
                             "",
                             Action::OpenDialog(DialogKind::Table),
@@ -2223,6 +2284,13 @@ impl LatexApp {
                             "Float…",
                             "",
                             Action::OpenDialog(DialogKind::Float),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Wrapped Float…",
+                            "",
+                            Action::OpenDialog(DialogKind::Wrap),
                         );
                         Self::menu_item(
                             ui,

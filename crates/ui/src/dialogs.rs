@@ -330,6 +330,32 @@ impl LatexApp {
                     self.para_noindent = false;
                 }
             }
+            DialogKind::Info => {
+                self.info_type = "date".to_string();
+                self.info_arg = "ISO".to_string();
+                self.info_format = "ISO".to_string();
+            }
+            DialogKind::Counter => {
+                self.counter_action = "set".to_string();
+                self.counter_name = "section".to_string();
+                self.counter_value = "1".to_string();
+                self.counter_lyxonly = false;
+            }
+            DialogKind::Branch => {
+                self.branch_name.clear();
+                self.branch_inverted = false;
+                self.branch_selected = true;
+                self.branch_content.clear();
+            }
+            DialogKind::Wrap => {
+                self.wrap_kind = "figure".to_string();
+                self.wrap_placement = "l".to_string();
+                self.wrap_width = "40col%".to_string();
+                self.wrap_overhang = "0cm".to_string();
+                self.wrap_lines = 0;
+                self.wrap_content.clear();
+                self.wrap_caption.clear();
+            }
             DialogKind::DocumentSettings => {
                 self.settings_class = self.doc.header.textclass();
                 self.settings_language = self.doc.header.language();
@@ -1143,6 +1169,128 @@ impl LatexApp {
                 self.dirty = true;
                 self.status = "Paragraph settings updated".to_string();
             }
+            DialogKind::Info => {
+                let ty = self.info_type.clone();
+                let arg = if ty == "date" || ty == "time" || ty == "moddate" || ty == "modtime" {
+                    if self.info_format.trim().is_empty() {
+                        self.info_arg.clone()
+                    } else {
+                        self.info_format.clone()
+                    }
+                } else {
+                    self.info_arg.clone()
+                };
+                let arg_quoted = format!("\"{}\"", arg.replace('"', "\\\""));
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: "Info".into(),
+                    opts: Vec::new(),
+                    blocks: Vec::new(),
+                    raw_body: vec![format!("type  \"{ty}\""), format!("arg   {arg_quoted}")],
+                }));
+                self.status = format!("Information field {ty} inserted");
+            }
+            DialogKind::Counter => {
+                let action = match self.counter_action.as_str() {
+                    "addto" => "addto",
+                    "reset" => "reset",
+                    "save" => "save",
+                    "restore" => "restore",
+                    _ => "set",
+                };
+                let counter = self.counter_name.trim().to_string();
+                if counter.is_empty() {
+                    return;
+                }
+                let mut props = vec![
+                    ("LatexCommand".into(), action.into()),
+                    ("counter".into(), quote_prop(&counter)),
+                ];
+                if matches!(action, "set" | "addto") {
+                    props.push(("value".into(), quote_prop(self.counter_value.trim())));
+                }
+                props.push((
+                    "lyxonly".into(),
+                    if self.counter_lyxonly {
+                        "\"true\"".to_string()
+                    } else {
+                        "\"false\"".to_string()
+                    },
+                ));
+                self.append_inline(Inline::Command(CommandInset {
+                    kind: "counter".into(),
+                    props,
+                }));
+                self.status = format!("Counter {action} {counter} inserted");
+            }
+            DialogKind::Branch => {
+                let name = self.branch_name.trim().to_string();
+                if name.is_empty() {
+                    return;
+                }
+                self.push_undo();
+                self.doc.header.ensure_branch(&name, self.branch_selected);
+                let mut b = Block::new("Plain Layout");
+                if !self.branch_content.is_empty() {
+                    b.set_plain_text(&self.branch_content);
+                }
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: format!("Branch {name}"),
+                    opts: vec![
+                        format!("inverted {}", if self.branch_inverted { 1 } else { 0 }),
+                        "status open".to_string(),
+                    ],
+                    blocks: vec![b],
+                    raw_body: Vec::new(),
+                }));
+                self.dirty = true;
+                self.status = format!("Branch {name} inserted");
+            }
+            DialogKind::Wrap => {
+                let env = if self.wrap_kind == "table" {
+                    "table"
+                } else {
+                    "figure"
+                };
+                let mut blocks = Vec::new();
+                if !self.wrap_content.trim().is_empty() {
+                    let mut b = Block::new("Plain Layout");
+                    b.set_plain_text(self.wrap_content.trim());
+                    blocks.push(b);
+                }
+                if !self.wrap_caption.trim().is_empty() {
+                    let mut cap_content = Block::new("Plain Layout");
+                    cap_content.set_plain_text(self.wrap_caption.trim());
+                    let caption = NestedInset {
+                        kind: "Caption Standard".into(),
+                        opts: Vec::new(),
+                        blocks: vec![cap_content],
+                        raw_body: Vec::new(),
+                    };
+                    let mut cap_block = Block::new("Plain Layout");
+                    cap_block.runs.push(Inline::Nested(caption));
+                    blocks.push(cap_block);
+                }
+                if blocks.is_empty() {
+                    blocks.push(Block::new("Plain Layout"));
+                }
+                let width = self.wrap_width.trim();
+                let width = if width.is_empty() { "40col%" } else { width };
+                let overhang = self.wrap_overhang.trim();
+                let overhang = if overhang.is_empty() { "0cm" } else { overhang };
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: format!("Wrap {env}"),
+                    opts: vec![
+                        format!("lines {}", self.wrap_lines.max(0)),
+                        format!("placement {}", self.wrap_placement),
+                        format!("overhang {overhang}"),
+                        format!("width \"{width}\""),
+                        "status open".to_string(),
+                    ],
+                    blocks,
+                    raw_body: Vec::new(),
+                }));
+                self.status = format!("Wrapped {env} inserted");
+            }
             DialogKind::DocumentSettings => {
                 let class = self.settings_class.trim().to_string();
                 let lang = self.settings_language.trim().to_string();
@@ -1609,6 +1757,10 @@ impl LatexApp {
             DialogKind::Nomenclature => "Insert Nomenclature Entry",
             DialogKind::TextProperties => "Text Properties",
             DialogKind::Paragraph => "Paragraph Settings",
+            DialogKind::Info => "Insert Information Field",
+            DialogKind::Counter => "Set Counter Value",
+            DialogKind::Branch => "Insert Branch",
+            DialogKind::Wrap => "Insert Wrapped Float",
             DialogKind::Space => "Insert Space",
             DialogKind::Box => "Insert Box",
             DialogKind::Float => "Insert Float",
@@ -3595,6 +3747,280 @@ impl LatexApp {
                         });
                         ui.checkbox(&mut self.para_noindent, "Do not indent paragraph");
                         ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Info => {
+                        ui.label("Information type:");
+                        egui::ComboBox::from_id_salt("info_type_combo")
+                            .width(260.0)
+                            .selected_text(match self.info_type.as_str() {
+                                "date" => "Date (Current)",
+                                "moddate" => "Date (Last Modification)",
+                                "fixdate" => "Date (Fixed)",
+                                "time" => "Time (Current)",
+                                "modtime" => "Time (Last Modification)",
+                                "fixtime" => "Time (Fixed)",
+                                "buffer" => "File Name / Class",
+                                "vcs" => "Version Control Revision",
+                                _ => "Information",
+                            })
+                            .show_ui(ui, |ui| {
+                                for (value, label) in [
+                                    ("date", "Date (Current)"),
+                                    ("moddate", "Date (Last Modification)"),
+                                    ("fixdate", "Date (Fixed)"),
+                                    ("time", "Time (Current)"),
+                                    ("modtime", "Time (Last Modification)"),
+                                    ("fixtime", "Time (Fixed)"),
+                                    ("buffer", "File Name / Class"),
+                                    ("vcs", "Version Control Revision"),
+                                ] {
+                                    if ui
+                                        .selectable_label(self.info_type == value, label)
+                                        .clicked()
+                                    {
+                                        self.info_type = value.to_string();
+                                        self.info_arg = match value {
+                                            "buffer" => "name".to_string(),
+                                            "time" | "modtime" => "long".to_string(),
+                                            "fixdate" | "fixtime" => "ISO".to_string(),
+                                            _ => "ISO".to_string(),
+                                        };
+                                        self.info_format = self.info_arg.clone();
+                                    }
+                                }
+                            });
+                        match self.info_type.as_str() {
+                            "date" | "moddate" => {
+                                ui.label("Date format:");
+                                egui::ComboBox::from_id_salt("info_date_format")
+                                    .selected_text(self.info_format.clone())
+                                    .show_ui(ui, |ui| {
+                                        for (v, label) in [
+                                            ("ISO", "ISO (YYYY-MM-DD)"),
+                                            ("short", "Short"),
+                                            ("locshort", "Localized short"),
+                                            ("locmedium", "Localized medium"),
+                                            ("loclong", "Localized long"),
+                                            ("long", "Long"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(self.info_format == v, label)
+                                                .clicked()
+                                            {
+                                                self.info_format = v.to_string();
+                                            }
+                                        }
+                                    });
+                            }
+                            "time" | "modtime" => {
+                                ui.label("Time format:");
+                                egui::ComboBox::from_id_salt("info_time_format")
+                                    .selected_text(self.info_format.clone())
+                                    .show_ui(ui, |ui| {
+                                        for (v, label) in [
+                                            ("long", "Long (HH:MM:SS)"),
+                                            ("short", "Short (HH:MM)"),
+                                            ("ISO", "ISO"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(self.info_format == v, label)
+                                                .clicked()
+                                            {
+                                                self.info_format = v.to_string();
+                                            }
+                                        }
+                                    });
+                            }
+                            "fixdate" | "fixtime" => {
+                                ui.label("Fixed value (ISO):");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.info_arg)
+                                        .desired_width(180.0)
+                                        .hint_text("YYYY-MM-DD or HH:MM:SS"),
+                                );
+                            }
+                            "buffer" => {
+                                ui.label("Buffer property:");
+                                egui::ComboBox::from_id_salt("info_buffer_arg")
+                                    .selected_text(self.info_arg.clone())
+                                    .show_ui(ui, |ui| {
+                                        for (v, label) in [
+                                            ("name", "File name with extension"),
+                                            ("name-noext", "File name without extension"),
+                                            ("path", "File path"),
+                                            ("class", "Document class"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(self.info_arg == v, label)
+                                                .clicked()
+                                            {
+                                                self.info_arg = v.to_string();
+                                            }
+                                        }
+                                    });
+                            }
+                            _ => {
+                                ui.label("Argument:");
+                                ui.add(egui::TextEdit::singleline(&mut self.info_arg));
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Counter => {
+                        ui.horizontal(|ui| {
+                            ui.label("Action:");
+                            egui::ComboBox::from_id_salt("counter_action_combo")
+                                .selected_text(match self.counter_action.as_str() {
+                                    "addto" => "Increase by",
+                                    "reset" => "Reset to 0",
+                                    "save" => "Save current value",
+                                    "restore" => "Restore saved value",
+                                    _ => "Set to",
+                                })
+                                .show_ui(ui, |ui| {
+                                    for (v, label) in [
+                                        ("set", "Set to"),
+                                        ("addto", "Increase by"),
+                                        ("reset", "Reset to 0"),
+                                        ("save", "Save current value"),
+                                        ("restore", "Restore saved value"),
+                                    ] {
+                                        if ui
+                                            .selectable_label(self.counter_action == v, label)
+                                            .clicked()
+                                        {
+                                            self.counter_action = v.to_string();
+                                        }
+                                    }
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Counter:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.counter_name)
+                                    .desired_width(140.0)
+                                    .hint_text("section, figure, equation…"),
+                            );
+                        });
+                        if matches!(self.counter_action.as_str(), "set" | "addto") {
+                            ui.horizontal(|ui| {
+                                ui.label("Value:");
+                                ui.add(egui::TextEdit::singleline(&mut self.counter_value).desired_width(80.0));
+                            });
+                        }
+                        ui.checkbox(&mut self.counter_lyxonly, "Workarea only")
+                            .on_hover_text("Change the counter in the editor but do not output LaTeX");
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Branch => {
+                        ui.horizontal(|ui| {
+                            ui.label("Branch:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.branch_name)
+                                    .desired_width(180.0)
+                                    .hint_text("e.g. Question, Answer, OutDated"),
+                            );
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.checkbox(&mut self.branch_inverted, "Inverted");
+                            ui.checkbox(&mut self.branch_selected, "Active in this document");
+                        });
+                        ui.label("Content:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.branch_content)
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Wrap => {
+                        ui.horizontal(|ui| {
+                            ui.label("Float type:");
+                            for (value, label) in [("figure", "Figure"), ("table", "Table")] {
+                                if ui
+                                    .selectable_label(self.wrap_kind == value, label)
+                                    .clicked()
+                                {
+                                    self.wrap_kind = value.to_string();
+                                }
+                            }
+                            ui.label("Placement:");
+                            for (value, label) in [
+                                ("l", "Left"),
+                                ("r", "Right"),
+                                ("i", "Inside"),
+                                ("o", "Outside"),
+                            ] {
+                                if ui
+                                    .selectable_label(self.wrap_placement == value, label)
+                                    .clicked()
+                                {
+                                    self.wrap_placement = value.to_string();
+                                }
+                            }
+                        });
+                        egui::Grid::new("wrap_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("Width:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.wrap_width)
+                                        .desired_width(110.0)
+                                        .hint_text("40col%, 5cm"),
+                                );
+                                ui.end_row();
+                                ui.label("Overhang:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.wrap_overhang)
+                                        .desired_width(110.0)
+                                        .hint_text("0cm, 1cm"),
+                                );
+                                ui.end_row();
+                                ui.label("Line span (0 = auto):");
+                                ui.add(egui::DragValue::new(&mut self.wrap_lines).range(0..=30));
+                                ui.end_row();
+                            });
+                        ui.label("Content:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.wrap_content)
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label("Caption (optional):");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.wrap_caption)
+                                .desired_width(f32::INFINITY),
+                        );
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);

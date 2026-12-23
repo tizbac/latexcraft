@@ -750,3 +750,83 @@ fn extended_document_settings_export() {
     }
     assert!(!tex.contains("2026-01-01"));
 }
+
+#[test]
+fn info_counter_branch_and_wrap_exports() {
+    let mut doc = Document::new();
+    doc.blocks[0].runs.clear();
+    // Info: buffer class and fixed date
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "Info".into(),
+        opts: vec![],
+        blocks: vec![],
+        raw_body: vec!["type  \"buffer\"".into(), "arg   \"class\"".into()],
+    }));
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "Info".into(),
+        opts: vec![],
+        blocks: vec![],
+        raw_body: vec!["type  \"fixdate\"".into(), "arg   \"2024-05-06\"".into()],
+    }));
+    // Counter
+    doc.blocks[0].runs.push(Inline::Command(CommandInset {
+        kind: "counter".into(),
+        props: vec![
+            ("LatexCommand".into(), "set".into()),
+            ("counter".into(), "\"section\"".into()),
+            ("value".into(), "\"3\"".into()),
+            ("lyxonly".into(), "\"false\"".into()),
+        ],
+    }));
+    // Branch selected and inverted
+    doc.header.ensure_branch("Answer", true);
+    doc.header.ensure_branch("OutDated", false);
+    for (name, inv) in [("Answer", false), ("OutDated", false), ("OutDated", true)] {
+        let mut b = Block::new("Plain Layout");
+        b.set_plain_text(&format!("{name}-{inv}"));
+        doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+            kind: format!("Branch {name}"),
+            opts: vec![
+                format!("inverted {}", if inv { 1 } else { 0 }),
+                "status open".into(),
+            ],
+            blocks: vec![b],
+            raw_body: vec![],
+        }));
+    }
+    // Wrap figure
+    let mut wb = Block::new("Plain Layout");
+    wb.set_plain_text("wrapped content");
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "Wrap figure".into(),
+        opts: vec![
+            "lines 0".into(),
+            "placement l".into(),
+            "overhang 0cm".into(),
+            "width \"40col%\"".into(),
+            "status open".into(),
+        ],
+        blocks: vec![wb],
+        raw_body: vec![],
+    }));
+    let tex = export_latex(&doc);
+    assert!(tex.contains("article"), "{tex}");
+    assert!(tex.contains("2024-05-06"), "{tex}");
+    assert!(tex.contains("\\setcounter{section}{3}"), "{tex}");
+    assert!(tex.contains("Answer-false"), "{tex}");
+    assert!(!tex.contains("OutDated-false"), "{tex}");
+    assert!(tex.contains("OutDated-true"), "{tex}");
+    assert!(
+        tex.contains("\\begin{wrapfigure}{l}{0.4\\columnwidth}%"),
+        "{tex}"
+    );
+    assert!(tex.contains("wrapped content"), "{tex}");
+    assert!(tex.contains("\\usepackage{wrapfig}"), "{tex}");
+    // .lyx round-trip of Info raw body and Branch header
+    let lyx = write_lyx(&doc);
+    assert!(lyx.contains("\\begin_inset Info"));
+    assert!(lyx.contains("\\branch Answer"));
+    let back = parse_lyx(&lyx).expect("parse");
+    assert_eq!(back.header.branch_selected("Answer"), Some(true));
+    assert_eq!(back.header.branch_selected("OutDated"), Some(false));
+}
