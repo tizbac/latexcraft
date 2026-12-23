@@ -444,7 +444,14 @@ impl Exporter {
         match n.name() {
             "Foot" => format!("\\footnote{{{}}}", self.nested_inline_text(&n.blocks)),
             "Marginal" => format!("\\marginpar{{{}}}", self.nested_inline_text(&n.blocks)),
-            "Note" => String::new(),
+            "Note" => {
+                let text = self.nested_inline_text(&n.blocks);
+                match n.variant() {
+                    "Comment" => format!("\\begin{{comment}}\n{text}\n\\end{{comment}}"),
+                    "Greyedout" => format!("\\textcolor{{gray}}{{{text}}}"),
+                    _ => String::new(),
+                }
+            }
             "ERT" => ert_tex(&n.blocks),
             "Flex" => {
                 let text = self.nested_inline_text(&n.blocks);
@@ -680,6 +687,18 @@ impl Exporter {
         if !self.uses.contains("framed") && self.body.contains("\\begin{shaded}") {
             out.push_str("\\usepackage{color}\n");
             out.push_str("\\usepackage{framed}\n");
+        }
+        if self.uses.contains("listings") || self.body.contains("\\lstinputlisting") {
+            out.push_str("\\usepackage{listings}\n");
+        }
+        if self.body.contains("\\begin{comment}") {
+            out.push_str("\\usepackage{comment}\n");
+        }
+        if self.uses.contains("prettyref") || self.body.contains("\\prettyref{") {
+            out.push_str("\\usepackage{prettyref}\n");
+        }
+        if self.body.contains("\\vref{") || self.body.contains("\\vpageref{") {
+            out.push_str("\\usepackage{varioref}\n");
         }
         out.push_str("\\usepackage{hyperref}\n");
         if let Some(lang) = self.babel_language_real() {
@@ -1009,10 +1028,36 @@ fn command_tex(cmd: &CommandInset, ex: &mut Exporter) -> String {
         "ref" => {
             let target = cmd.unquoted("reference").unwrap_or_default();
             let c = match latex_cmd.as_str() {
-                "pageref" | "eqref" | "nameref" | "vref" | "prettyref" => latex_cmd.as_str(),
+                "pageref" | "eqref" | "nameref" | "vref" | "vpageref" | "prettyref"
+                | "formatted" | "labelonly" => latex_cmd.as_str(),
                 _ => "ref",
             };
-            format!("\\{c}{{{target}}}")
+            let nolink = cmd.unquoted("nolink").is_some_and(|v| v == "true");
+            if c == "labelonly" {
+                let noprefix = cmd.unquoted("noprefix").is_some_and(|v| v == "true");
+                if noprefix {
+                    target
+                        .split_once(':')
+                        .map(|(_, suffix)| suffix.to_string())
+                        .unwrap_or(target)
+                } else {
+                    target
+                }
+            } else if c == "formatted" {
+                if target.contains(':') && !target.starts_with(':') {
+                    ex.uses.insert("prettyref");
+                    format!("\\prettyref{{{target}}}")
+                } else {
+                    format!("\\ref{{{target}}}")
+                }
+            } else {
+                let star = if nolink && matches!(c, "ref" | "pageref" | "eqref" | "nameref") {
+                    "*"
+                } else {
+                    ""
+                };
+                format!("\\{c}{star}{{{target}}}")
+            }
         }
         "href" => {
             let target = cmd.unquoted("target").unwrap_or_default();
@@ -1037,25 +1082,54 @@ fn command_tex(cmd: &CommandInset, ex: &mut Exporter) -> String {
         "toc" => "\\tableofcontents".to_string(),
         "include" => {
             let file = cmd.unquoted("filename").unwrap_or_default();
-            if latex_cmd == "input" {
-                format!("\\input{{{file}}}")
-            } else {
-                format!("\\include{{{file}}}")
+            match latex_cmd.as_str() {
+                "input" => format!("\\input{{{file}}}"),
+                "verbatiminput" | "verbatiminput*" => {
+                    format!("\\{latex_cmd}{{{file}}}")
+                }
+                "lstinputlisting" => {
+                    ex.uses.insert("listings");
+                    let params = cmd.unquoted("lstparams").unwrap_or_default();
+                    if params.trim().is_empty() {
+                        format!("\\lstinputlisting{{{file}}}")
+                    } else {
+                        format!("\\lstinputlisting[{}]{{{file}}}", params.trim())
+                    }
+                }
+                _ => format!("\\include{{{file}}}"),
             }
         }
         "citation" => {
             let key = cmd.unquoted("key").unwrap_or_default();
+            let before = cmd.unquoted("before").unwrap_or_default();
             let after = cmd.unquoted("after").unwrap_or_default();
-            let c = match latex_cmd.as_str() {
-                "citep" | "citet" | "citealt" | "citealp" | "citeauthor" | "citeyear"
-                | "citeyearpar" | "Citet" | "Citep" | "Citealt" | "Citealp" => latex_cmd.as_str(),
-                _ => "cite",
-            };
-            if after.is_empty() {
-                format!("\\{c}{{{key}}}")
+            let raw = latex_cmd.trim();
+            let valid = !raw.is_empty()
+                && raw
+                    .trim_end_matches('*')
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric());
+            let c = if valid {
+                raw.to_string()
             } else {
-                format!("\\{c}[{after}]{{{key}}}")
+                "cite".to_string()
+            };
+            let mut out = format!("\\{c}");
+            if !before.is_empty() {
+                out.push('[');
+                out.push_str(before.trim());
+                out.push_str("][");
+                out.push_str(after.trim());
+                out.push(']');
+            } else if !after.is_empty() {
+                out.push('[');
+                out.push_str(after.trim());
+                out.push(']');
             }
+            out.push('{');
+            out.push_str(&key);
+            out.push('}');
+            out
         }
         "bibitem" => {
             let key = cmd

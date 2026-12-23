@@ -180,13 +180,13 @@ Key source-level findings that corrected this matrix:
 | Scale (%) | ✅ | ✅ | Live preview; exported as `scale=…`. |
 | Width / Height with units (`col%`, `cm`, `in`, `em`, …) | ✅ | ✅ | `col%` maps to `\columnwidth` as in LyX. |
 | Maintain aspect ratio | ✅ | ✅ | Fit within width/height; exports `keepaspectratio`. |
-| Rotation angle/origin + rotate-after-scaling | ✅ | 🟡 | Angle/origin implemented and preview rotates; `scaleBeforeRotation` preserved in options but no UI toggle. |
+| Rotation angle/origin + rotate-after-scaling | ✅ | ✅ | Angle/origin and real-time rotation; Rotate after scaling toggle maps to `scaleBeforeRotation` and round-trips. |
 | Clip to coordinates / Bounding box / Get from File | ✅ | ✅ | Fields + Get from File for raster sizes; exports `clip`/`bb`; PDF bbox extraction pending. |
 | Draft mode | ✅ | ✅ | Preview badge and transparent frame; exports `draft`. |
 | LaTeX options (`special`) | ✅ | ✅ | Preserved/appended to `\includegraphics` options. |
-| Graphics groups (picker + open new group) | ✅ | 🟡 | Group stored/edited as text and preserved; no group picker/new-group actions or syncing. |
+| Graphics groups (picker + open new group) | ✅ | 🟡 | Existing group picker plus editable group field creates/joins groups and round-trips `groupId`; live group syncing pending. |
 | LyX screen scale (`lyxscale`) | ✅ | ✅ | Affects editor preview only, matching LyX. |
-| Invert colors in dark mode | ✅ | ⬜ | Source `GraphicsUi.ui` option missing. |
+| Invert colors in dark mode | ✅ | ✅ | Dark-mode sensitive flag stored as `darkModeSensitive`; a second inverted texture is used in dark theme preview. |
 | Edit externally / image conversion | ✅ | 🟡 | Not wired to editor; placeholders explain unavailable previews. |
 
 ## 7. Insets, fields, references and cross-references
@@ -195,14 +195,14 @@ Key source-level findings that corrected this matrix:
 |---|---|---|---|
 | Hyperlink / URL | ✅ | ✅ | Insert dialogs; `\href`/`\url` export and round-trip. |
 | Label | ✅ | 🟡 | Insert dialog and `\label`; no click-to-edit/copy-as-reference/Go-to-label action. |
-| Cross-reference | ✅ | 🟡 | Label list + formats ref/pageref/eqref/nameref/vref/prettyref; source adds (ref), page, on-page, formatted, label-only, plural/caps/noprefix/nolink toggles, filter/sort/group. |
-| Citation / bibliography | ✅ | 🟡 | `.bib` key list, multi-key, citep/citet/…, optional after note; missing before text, literal, force upcase/all authors, reorder/filter, citation style, natbib/biblatex/jurabib engines and Bib(la)TeX manager. |
+| Cross-reference | ✅ | 🟡 | Label list + all LyX formats (reference, equation, page, on-page, reference-on-page, formatted, textual, label-only, prettyref), Plural/Capitalized/No Prefix/No Hyperlink toggles, label filter and Go to Label. Sort/group and in-buffer scope pending. |
+| Citation / bibliography | ✅ | 🟡 | `.bib` key matching, multi-key selected list with add/remove/reorder, key filter, command choices including natbib/biblatex names, text before/after, Literal, Force upper case, All authors; exports starred/cased commands and `before`/`after` optional arguments. Citation-engine settings, qualified lists and Bib(la)TeX manager pending. |
 | Table of Contents | ✅ | ✅ | `\tableofcontents` insert. |
 | Float lists / list of listings / index & nomenclature lists | ✅ | 🟡 | Print index/nomenclature inserts exist; float list and list-of-listings inserts missing. |
 | Footnote / marginal note / LyX note | ✅ | 🟡 | Insert/render/export/round-trip; in-place editing pending. |
-| Note variants (LyX Note, Comment, Greyed Out) | ✅ | 🟡 | Note/unknown variants preserved; insert dialog lacks Comment/Greyed out types. |
+| Note variants (Note, Comment, Greyed Out) | ✅ | ✅ | All three types insert from the menu; Note round-trips/exports nothing, Comment exports `comment` environment, Greyed Out exports gray textcolor; unknown variants preserved. |
 | TeX code (ERT) | ✅ | ✅ | Insert dialog, preserved and exported raw (`Ctrl+L`). |
-| Include / Input | ✅ | 🟡 | Include vs Input selection, export/asset collection; Verbatim, Program Listing/Listings, listing params, preview and file browser pending. |
+| Include / Input | ✅ | 🟡 | Include, Input, Verbatim, Verbatim* and Program Listing (`lstinputlisting`) with listing parameters (`lstparams`), export/asset collection and plain-text file preview. Bypass validation, mark spaces, edit-externally and file browser pending. |
 | External Material | ✅ | ⬜ | Templates for external converters missing. |
 | Float (figure/table) + caption | ✅ | 🟡 | Float dialog with figure/table, content and Caption inset; default placement export fixed; missing placement/alignment/span/sideways settings and in-place nested editing. |
 | Wrapped floats (figure/table) | ✅ | ⬜ | `InsetWrap`/Wrap dialog missing. |
@@ -264,14 +264,17 @@ Use this as the working checklist; update the matrix row when an item is done.
 ### A. High-value corrections from the source audit
 - [x] Replace placeholder Box variant "Simple" with LyX's real variants (`Frameless`, `Boxed`, `Framed`, `ovalbox`, `Ovalbox`, `Shadowbox`, `Shaded`, `Doublebox`) and export the matching LaTeX macros.
 - [ ] Add Box size/alignment/decoration controls and nested content editing.
-- [ ] Ref dialog: add (reference), page, on-page, formatted, label-only formats; Plural, Capitalized, No Prefix, No Hyperlink toggles; filter/sort/group/Go-to-label.
-- [ ] Citation dialog: text before, literal, force upcasing, all authors, reorder/filter/style; cite-engine settings.
-- [ ] Include dialog: Verbatim, Program Listing/Listings, label/caption/parameters, bypass validation, preview.
+- [x] Ref dialog: add (reference), page, on-page, formatted, label-only formats; Plural, Capitalized, No Prefix, No Hyperlink toggles; label filter and Go to Label.
+- [ ] Ref dialog: sort/group modes and in-buffer scope selector.
+- [x] Citation dialog: text before/after, literal, force upcasing, all authors, selected-citation reorder/remove, key filter, extended command list, starred/cased export.
+- [ ] Citation style/engine settings, qualified per-key lists and Bib(la)TeX manager.
+- [x] Include dialog: Verbatim, Verbatim*, Program Listing/Listings, listing parameters, preview.
+- [ ] Include dialog: bypass validation, mark spaces, edit externally, file browser.
 - [ ] Table: copy/move row/column, justify/decimal alignment, vertical alignment, border/all/inner/trim toggles, booktabs, widths, rotation, multicolumn/multirow, longtable.
 - [x] Space dialog: complete the remaining LyX space kinds; add VSpace, Horizontal Line, Phantom/HPhantom/VPhantom.
 - [x] Add Newpage/pagebreak/clearpage/cleardoublepage/nopagebreak insert actions and export.
 - [ ] Add Note variants (Comment, Greyed Out), Branch manager/inset, Info/date-time fields, Counter values.
-- [ ] Graphics: invert colors in dark mode, graphics group picker/new group, rotate-after-scaling toggle.
+- [x] Graphics: invert colors in dark mode, graphics group picker/new group field, rotate-after-scaling toggle.
 - [ ] Character/Paragraph: language + no-spellcheck, immediate apply, Paragraph Settings dialog.
 - [ ] Document Settings: remaining 18 LyX panels (at least Fonts, Text Layout, Margins, Language, Numbering, Bibliography, Math Options, Output, LaTeX Preamble details).
 - [ ] Add Verbatim/Listings, External Material, Wrap floats, Script insets, IPA, Preview, Symbols dialog.
@@ -292,5 +295,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - **Step 3 — LyX dialog and inset parity batch.** Rich label/reference/citation/include/space/index/nomenclature/box/float dialogs; comma-separated `.bib` key browser and citation command choices; Edit → Text Properties dialog with character formats and size rendering; tabbed Document Settings with margins/geometry/orientation/line spacing and corrected float placement/space/nomenclature LaTeX export. Box/Float insert content is preserved/exported; in-place editing of nested inset text is the next UI step.
 - **Step 4 — Downloaded and audited LyX 2.4.3 source.** Extracted the official 2.4.3 tarball (SHA-256 recorded above), inspected `src/insets`, the 94 Qt `.ui` forms, `lib/ui/stdmenus.inc`, `stdtoolbars.inc`, `stdcontext.inc`, layouts/modules/cite engines and binding files. Rewrote this matrix from the source evidence, corrected over-optimistic statuses (Character, Paragraph, Reference, Citation, Include, Box, Document Settings, Page Layout, Tables, Graphics), and added a source-audited implementation checklist. Next work starts at checklist A.
 - **Step 5 — Checklist A batch 1 (space/page/box/phantom/line).** Implemented all eight LyX Box variants with matching LaTeX packages/macros; completed all 23 LyX Space kinds; added VSpace, Phantom/HPhantom/VPhantom and Horizontal Line dialogs plus matching LaTeX export; added Newpage/pagebreak/nopagebreak/clearpage/cleardoublepage parsing, writing, export and insert menu actions; added core round-trip/export tests. Updated matrix and checklist.
+
+- **Step 6 — Checklist A batch 2 (references, citations, include, notes, graphics).** Added full reference formats/toggles/filter/Go to Label; citation before/literal/force-uppercase/all-authors, selected list reorder/remove/filter and starred/cased export; Include Verbatim/Verbatim*/Program Listing/listing params/preview; Comment and Greyed Out note variants with LaTeX export; graphics dark-mode inversion, group picker and rotate-after-scaling; core tests cover the new exports/round-trips. Updated matrix and checklist.
 
 <!-- Keep this matrix and checklist updated whenever a feature moves between ⬜/🟡/🔒/✅. -->

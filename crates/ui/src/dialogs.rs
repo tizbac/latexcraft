@@ -105,6 +105,8 @@ pub(crate) fn open_graphics_new(app: &mut LatexApp) {
     app.graphics_width.clear();
     app.graphics_height.clear();
     app.graphics_keep_aspect = false;
+    app.graphics_scale_before_rotation = false;
+    app.graphics_dark_mode_sensitive = false;
     app.graphics_rotate = "0".to_string();
     app.graphics_origin = "center".to_string();
     app.graphics_clip = false;
@@ -135,6 +137,8 @@ pub(crate) fn open_graphics_fields(
     app.graphics_width = g.width().unwrap_or_default();
     app.graphics_height = g.height().unwrap_or_default();
     app.graphics_keep_aspect = g.keep_aspect_ratio();
+    app.graphics_scale_before_rotation = g.has_flag("scaleBeforeRotation");
+    app.graphics_dark_mode_sensitive = g.has_flag("darkModeSensitive");
     app.graphics_rotate = trim_number(g.rotate_angle());
     app.graphics_origin = g.rotate_origin();
     app.graphics_clip = g.clip();
@@ -191,15 +195,27 @@ impl LatexApp {
             DialogKind::Reference => {
                 self.ref_name.clear();
                 self.ref_format = "ref".to_string();
+                self.ref_plural = false;
+                self.ref_caps = false;
+                self.ref_noprefix = false;
+                self.ref_nolink = false;
+                self.ref_filter.clear();
             }
             DialogKind::Citation => {
                 self.cite_key.clear();
                 self.citation_command = "cite".to_string();
+                self.citation_before.clear();
                 self.citation_after.clear();
+                self.citation_literal = false;
+                self.citation_force_upper = false;
+                self.citation_all_authors = false;
+                self.citation_filter.clear();
             }
             DialogKind::Include => {
                 self.include_name.clear();
                 self.include_kind = "include".to_string();
+                self.include_listparams.clear();
+                self.include_preview = false;
             }
             DialogKind::Index => self.index_term.clear(),
             DialogKind::Nomenclature => {
@@ -493,18 +509,34 @@ impl LatexApp {
                     return;
                 }
                 let format = match self.ref_format.as_str() {
-                    "pageref" | "eqref" | "nameref" | "vref" | "prettyref" => {
-                        self.ref_format.clone()
-                    }
+                    "pageref" | "eqref" | "nameref" | "vref" | "vpageref" | "formatted"
+                    | "labelonly" | "prettyref" => self.ref_format.clone(),
                     _ => "ref".to_string(),
                 };
+                let mut props = vec![
+                    ("LatexCommand".into(), format.clone()),
+                    ("reference".into(), quote_prop(&name)),
+                    (
+                        "nolink".into(),
+                        if self.ref_nolink {
+                            "\"true\"".to_string()
+                        } else {
+                            "\"false\"".to_string()
+                        },
+                    ),
+                ];
+                if self.ref_plural {
+                    props.push(("plural".into(), "\"true\"".into()));
+                }
+                if self.ref_caps {
+                    props.push(("caps".into(), "\"true\"".into()));
+                }
+                if self.ref_noprefix {
+                    props.push(("noprefix".into(), "\"true\"".into()));
+                }
                 self.append_inline(Inline::Command(CommandInset {
                     kind: "ref".into(),
-                    props: vec![
-                        ("LatexCommand".into(), format.clone()),
-                        ("reference".into(), quote_prop(&name)),
-                        ("nolink".into(), "\"false\"".into()),
-                    ],
+                    props,
                 }));
                 self.status = format!("Reference ({format}) to {name} inserted");
             }
@@ -513,16 +545,38 @@ impl LatexApp {
                 if key.is_empty() {
                     return;
                 }
-                let command = match self.citation_command.as_str() {
+                let mut command = match self.citation_command.as_str() {
                     "citep" | "citet" | "citealt" | "citealp" | "citeauthor" | "citeyear"
-                    | "citeyearpar" => self.citation_command.clone(),
+                    | "citeyearpar" | "autocite" | "textcite" | "parencite" => {
+                        self.citation_command.clone()
+                    }
                     _ => "cite".to_string(),
                 };
+                if self.citation_force_upper {
+                    let mut chars = command.chars();
+                    if let Some(first) = chars.next() {
+                        command = format!("{}{}", first.to_ascii_uppercase(), chars.as_str());
+                    }
+                }
+                if self.citation_all_authors {
+                    command.push('*');
+                }
                 let mut props = vec![
                     ("LatexCommand".into(), command.clone()),
                     ("key".into(), quote_prop(&key)),
-                    ("literal".into(), "\"false\"".into()),
+                    (
+                        "literal".into(),
+                        if self.citation_literal {
+                            "\"true\"".to_string()
+                        } else {
+                            "\"false\"".to_string()
+                        },
+                    ),
                 ];
+                let before = self.citation_before.trim();
+                if !before.is_empty() {
+                    props.push(("before".into(), quote_prop(before)));
+                }
                 let after = self.citation_after.trim();
                 if !after.is_empty() {
                     props.push(("after".into(), quote_prop(after)));
@@ -538,27 +592,35 @@ impl LatexApp {
                 if name.is_empty() {
                     return;
                 }
-                let latex_cmd = if self.include_kind == "input" {
-                    "input"
-                } else {
-                    "include"
+                let latex_cmd = match self.include_kind.as_str() {
+                    "input" => "input",
+                    "verbatiminput" => "verbatiminput",
+                    "verbatiminput*" => "verbatiminput*",
+                    "lstinputlisting" => "lstinputlisting",
+                    _ => "include",
                 };
+                let mut props = vec![
+                    ("LatexCommand".into(), latex_cmd.into()),
+                    ("filename".into(), quote_prop(&name)),
+                    ("literal".into(), "\"true\"".into()),
+                ];
+                if latex_cmd == "lstinputlisting" && !self.include_listparams.trim().is_empty() {
+                    props.push((
+                        "lstparams".into(),
+                        quote_prop(self.include_listparams.trim()),
+                    ));
+                }
                 self.append_inline(Inline::Command(CommandInset {
                     kind: "include".into(),
-                    props: vec![
-                        ("LatexCommand".into(), latex_cmd.into()),
-                        ("filename".into(), quote_prop(&name)),
-                        ("literal".into(), "\"true\"".into()),
-                    ],
+                    props,
                 }));
-                self.status = format!(
-                    "{} {name} inserted",
-                    if latex_cmd == "input" {
-                        "Input"
-                    } else {
-                        "Include"
-                    }
-                );
+                let label = match latex_cmd {
+                    "input" => "Input",
+                    "verbatiminput" | "verbatiminput*" => "Verbatim input",
+                    "lstinputlisting" => "Program listing",
+                    _ => "Include",
+                };
+                self.status = format!("{label} {name} inserted");
             }
             DialogKind::Index => {
                 let term = self.index_term.trim().to_string();
@@ -925,6 +987,8 @@ impl LatexApp {
             g.set_option("height", Some(&height));
         }
         g.set_flag("keepAspectRatio", self.graphics_keep_aspect);
+        g.set_flag("scaleBeforeRotation", self.graphics_scale_before_rotation);
+        g.set_flag("darkModeSensitive", self.graphics_dark_mode_sensitive);
         let angle = self.graphics_rotate.trim().parse::<f32>().ok();
         if let Some(a) = angle.filter(|a| a.is_finite() && a.abs() > 0.0001) {
             g.set_option("rotateAngle", Some(&trim_number(a)));
@@ -987,6 +1051,59 @@ impl LatexApp {
         Some(g)
     }
 
+    fn document_graphics_groups(&self) -> Vec<String> {
+        fn walk(blocks: &[Block], out: &mut Vec<String>) {
+            for b in blocks {
+                for r in &b.runs {
+                    match r {
+                        Inline::Graphics(g) => {
+                            if let Some(group) = g.group_id() {
+                                if !out.contains(&group) {
+                                    out.push(group);
+                                }
+                            }
+                        }
+                        Inline::Nested(n) => walk(&n.blocks, out),
+                        Inline::Tabular { table } => {
+                            for row in &table.rows {
+                                for cell in row {
+                                    walk(&cell.blocks, out);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                walk(&b.deeper, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.doc.blocks, &mut out);
+        out
+    }
+
+    fn find_label_path(&self, label: &str) -> Option<Vec<usize>> {
+        fn walk(blocks: &[Block], prefix: &mut Vec<usize>, label: &str) -> Option<Vec<usize>> {
+            for (i, b) in blocks.iter().enumerate() {
+                prefix.push(i);
+                for r in &b.runs {
+                    if let Inline::Command(c) = r
+                        && c.kind == "label"
+                        && c.unquoted("name").as_deref() == Some(label)
+                    {
+                        return Some(prefix.clone());
+                    }
+                }
+                if let Some(found) = walk(&b.deeper, prefix, label) {
+                    return Some(found);
+                }
+                prefix.pop();
+            }
+            None
+        }
+        walk(&self.doc.blocks, &mut Vec::new(), label)
+    }
+
     fn document_labels(&self) -> Vec<String> {
         let mut labels = Vec::new();
         collect_command_values(&self.doc.blocks, "label", "name", &mut labels);
@@ -1047,6 +1164,8 @@ impl LatexApp {
             DialogKind::Note { kind } => match kind.as_str() {
                 "Foot" => "Insert Footnote",
                 "Marginal" => "Insert Marginal Note",
+                "Note Comment" => "Insert Comment",
+                "Note Greyedout" => "Insert Greyed Out Note",
                 _ => "Insert Note",
             },
             DialogKind::TexCode => "Insert TeX Code",
@@ -1461,8 +1580,13 @@ impl LatexApp {
                         let texture = if name.is_empty() {
                             None
                         } else {
-                            self.graphics_texture(&name)
+                            self.graphics_texture_for(
+                                &name,
+                                preview_inset.has_flag("darkModeSensitive"),
+                                self.palette.dark,
+                            )
                         };
+                        let existing_groups = self.document_graphics_groups();
                         crate::graphics::preview_card(
                             ui,
                             &preview_inset,
@@ -1542,8 +1666,15 @@ impl LatexApp {
                                         ui.label("e.g. 5cm, 50col%");
                                         ui.end_row();
                                     });
-                                ui.checkbox(&mut self.graphics_keep_aspect, "Maintain aspect ratio")
-                                    .on_hover_text("Scale down to fit within both width and height without distortion");
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut self.graphics_keep_aspect, "Maintain aspect ratio")
+                                        .on_hover_text("Scale down to fit within both width and height without distortion");
+                                    ui.checkbox(
+                                        &mut self.graphics_scale_before_rotation,
+                                        "Rotate after scaling",
+                                    )
+                                    .on_hover_text("Scale first, then rotate (scaleBeforeRotation)");
+                                });
                                 ui.add_space(4.0);
                                 ui.separator();
                                 ui.horizontal(|ui| {
@@ -1631,8 +1762,15 @@ impl LatexApp {
                                 );
                             }
                             _ => {
-                                ui.checkbox(&mut self.graphics_draft, "Draft mode")
-                                    .on_hover_text("Show only a frame of the image size in the output");
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut self.graphics_draft, "Draft mode")
+                                        .on_hover_text("Show only a frame of the image size in the output");
+                                    ui.checkbox(
+                                        &mut self.graphics_dark_mode_sensitive,
+                                        "Invert colors in dark mode",
+                                    )
+                                    .on_hover_text("Invert the preview when the dark editor theme is active");
+                                });
                                 ui.add_space(4.0);
                                 ui.label("LaTeX options:");
                                 ui.add(
@@ -1641,13 +1779,46 @@ impl LatexApp {
                                         .hint_text("extra key=value options, e.g. trim=1cm 0 0 0, height=2.5in"),
                                 );
                                 ui.add_space(4.0);
-                                ui.label("Graphics group:");
+                                ui.label("Assigned to group:");
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.graphics_group)
                                         .desired_width(f32::INFINITY)
                                         .hint_text("optional group name (groupId)"),
                                 )
                                 .on_hover_text("Images in one group share their settings");
+                                if !existing_groups.is_empty() {
+                                    ui.horizontal(|ui| {
+                                        ui.label("Existing groups:");
+                                        egui::ComboBox::from_id_salt("graphics_group_combo")
+                                            .selected_text(if self.graphics_group.is_empty() {
+                                                "(none)".to_string()
+                                            } else {
+                                                self.graphics_group.clone()
+                                            })
+                                            .show_ui(ui, |ui| {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.graphics_group.is_empty(),
+                                                        "(none)",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.graphics_group.clear();
+                                                }
+                                                for group in &existing_groups {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.graphics_group == *group,
+                                                            group,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.graphics_group = group.clone();
+                                                    }
+                                                }
+                                            });
+                                    });
+                                }
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
                                     ui.label("Screen display scale (%):");
@@ -1717,14 +1888,28 @@ impl LatexApp {
                         ui.horizontal(|ui| {
                             ui.label("Format:");
                             egui::ComboBox::from_id_salt("ref_format_combo")
-                                .selected_text(self.ref_format.clone())
+                                .selected_text(match self.ref_format.as_str() {
+                                    "ref" => "reference",
+                                    "eqref" => "(reference) — equation",
+                                    "pageref" => "page",
+                                    "vpageref" => "on page <page>",
+                                    "vref" => "reference on page <page>",
+                                    "formatted" => "Formatted reference",
+                                    "nameref" => "Textual reference",
+                                    "labelonly" => "Label only",
+                                    "prettyref" => "prettyref",
+                                    _ => "reference",
+                                })
                                 .show_ui(ui, |ui| {
                                     for (value, label) in [
-                                        ("ref", "ref — reference number"),
-                                        ("pageref", "pageref — page number"),
-                                        ("eqref", "eqref — equation reference"),
-                                        ("nameref", "nameref — title/name"),
-                                        ("vref", "vref — formatted reference"),
+                                        ("ref", "reference"),
+                                        ("eqref", "(reference) — equation"),
+                                        ("pageref", "page"),
+                                        ("vpageref", "on page <page>"),
+                                        ("vref", "reference on page <page>"),
+                                        ("formatted", "Formatted reference"),
+                                        ("nameref", "Textual reference"),
+                                        ("labelonly", "Label only"),
                                         ("prettyref", "prettyref"),
                                     ] {
                                         if ui
@@ -1736,17 +1921,48 @@ impl LatexApp {
                                     }
                                 });
                         });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.checkbox(&mut self.ref_plural, "Plural");
+                            ui.checkbox(&mut self.ref_caps, "Capitalized");
+                            ui.checkbox(&mut self.ref_noprefix, "No Prefix")
+                                .on_hover_text("Do not output the part of the label before ':'");
+                            ui.checkbox(&mut self.ref_nolink, "No Hyperlink");
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Filter:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.ref_filter)
+                                    .desired_width(150.0)
+                                    .hint_text("filter labels"),
+                            );
+                            if ui.button("Go to Label").clicked() {
+                                let name = self.ref_name.trim().to_string();
+                                if let Some(path) = self.find_label_path(&name) {
+                                    self.selected = Some(path.clone());
+                                    self.scroll_to = Some(path);
+                                    self.selected_cell = None;
+                                    self.status = format!("Jumped to label {name}");
+                                } else {
+                                    self.status = format!("Label {name} not found");
+                                }
+                            }
+                        });
                         let labels = self.document_labels();
-                        if labels.is_empty() {
+                        let filter = self.ref_filter.trim().to_lowercase();
+                        let filtered: Vec<String> = labels
+                            .into_iter()
+                            .filter(|l| filter.is_empty() || l.to_lowercase().contains(&filter))
+                            .collect();
+                        if filtered.is_empty() {
                             ui.label(
-                                RichText::new("No labels in the document yet. Insert a Label first.")
+                                RichText::new("No matching labels. Insert a Label first or clear the filter.")
                                     .small()
                                     .color(self.palette.muted),
                             );
                         } else {
-                            ui.label(format!("Labels in this document ({}):", labels.len()));
+                            ui.label(format!("Available Labels ({}):", filtered.len()));
                             egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
-                                for name in labels {
+                                for name in filtered {
                                     if ui
                                         .selectable_label(self.ref_name == name, &name)
                                         .clicked()
@@ -1774,7 +1990,7 @@ impl LatexApp {
                                 .hint_text("key1, key2"),
                         );
                         ui.horizontal(|ui| {
-                            ui.label("Command:");
+                            ui.label("Citation command:");
                             egui::ComboBox::from_id_salt("citation_cmd_combo")
                                 .selected_text(self.citation_command.clone())
                                 .show_ui(ui, |ui| {
@@ -1787,6 +2003,9 @@ impl LatexApp {
                                         "citeauthor",
                                         "citeyear",
                                         "citeyearpar",
+                                        "autocite",
+                                        "textcite",
+                                        "parencite",
                                     ] {
                                         if ui
                                             .selectable_label(
@@ -1801,29 +2020,97 @@ impl LatexApp {
                                 });
                         });
                         ui.horizontal(|ui| {
-                            ui.label("After (optional note):");
+                            ui.label("Text before:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.citation_before)
+                                    .desired_width(120.0)
+                                    .hint_text("e.g. see"),
+                            );
+                            ui.label("Text after:");
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.citation_after)
-                                    .desired_width(f32::INFINITY)
+                                    .desired_width(120.0)
                                     .hint_text("e.g. p. 42"),
                             );
                         });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.checkbox(&mut self.citation_literal, "Literal");
+                            ui.checkbox(&mut self.citation_force_upper, "Force upper case")
+                                .on_hover_text("Force upper case in names (\"Del Piero\", not \"del Piero\")");
+                            ui.checkbox(&mut self.citation_all_authors, "All authors")
+                                .on_hover_text("Always list all authors rather than using \"et al.\"");
+                        });
+                        let selected: Vec<String> = self
+                            .cite_key
+                            .split(',')
+                            .map(|k| k.trim().to_string())
+                            .filter(|k| !k.is_empty())
+                            .collect();
+                        if !selected.is_empty() {
+                            ui.label(format!("Selected Citations ({}):", selected.len()));
+                            let mut current = selected.clone();
+                            let mut changed = false;
+                            for idx in 0..selected.len() {
+                                ui.horizontal(|ui| {
+                                    ui.label(&selected[idx]);
+                                    if ui
+                                        .add_enabled(idx > 0, egui::Button::new("↑").small())
+                                        .on_hover_text("Move up")
+                                        .clicked()
+                                    {
+                                        current.swap(idx, idx - 1);
+                                        changed = true;
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            idx + 1 < selected.len(),
+                                            egui::Button::new("↓").small(),
+                                        )
+                                        .on_hover_text("Move down")
+                                        .clicked()
+                                    {
+                                        current.swap(idx, idx + 1);
+                                        changed = true;
+                                    }
+                                    if ui.small_button("Remove").clicked() {
+                                        current.remove(idx);
+                                        changed = true;
+                                    }
+                                });
+                            }
+                            if changed {
+                                self.cite_key = current.join(", ");
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label("Filter:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.citation_filter)
+                                    .desired_width(150.0)
+                                    .hint_text("filter keys"),
+                            );
+                        });
                         let keys = self.citation_keys();
-                        if keys.is_empty() {
+                        let filter = self.citation_filter.trim().to_lowercase();
+                        let filtered: Vec<String> = keys
+                            .into_iter()
+                            .filter(|k| filter.is_empty() || k.to_lowercase().contains(&filter))
+                            .collect();
+                        if filtered.is_empty() {
                             ui.label(
                                 RichText::new("No .bib keys found for the referenced bibliography files.")
                                     .small()
                                     .color(self.palette.muted),
                             );
                         } else {
-                            ui.label(format!("Keys from bibliography files ({}):", keys.len()));
-                            egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
-                                for key in keys {
-                                    let selected = self
+                            ui.label(format!("Available Citations ({}):", filtered.len()));
+                            egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
+                                for key in filtered {
+                                    let active = self
                                         .cite_key
                                         .split(',')
                                         .any(|k| k.trim() == key);
-                                    if ui.selectable_label(selected, &key).clicked() {
+                                    if ui.selectable_label(active, &key).clicked() {
                                         let mut current: Vec<String> = self
                                             .cite_key
                                             .split(',')
@@ -1851,10 +2138,14 @@ impl LatexApp {
                         });
                     }
                     DialogKind::Include => {
-                        ui.horizontal(|ui| {
+                        ui.label("Include type:");
+                        ui.horizontal_wrapped(|ui| {
                             for (value, label, tip) in [
-                                ("include", "Include", "\\include{file} — starts a new page (LaTeX clears page before it)"),
+                                ("include", "Include", "\\include{file} — starts a new page"),
                                 ("input", "Input", "\\input{file} — plain input at the current position"),
+                                ("verbatiminput", "Verbatim", "\\verbatiminput{file} — verbatim file contents"),
+                                ("verbatiminput*", "Verbatim*", "\\verbatiminput*{file} — verbatim, spaces shown"),
+                                ("lstinputlisting", "Program Listing", "\\lstinputlisting{file} — syntax-highlighted listing"),
                             ] {
                                 if ui
                                     .selectable_label(self.include_kind == value, label)
@@ -1871,6 +2162,58 @@ impl LatexApp {
                                 .desired_width(f32::INFINITY)
                                 .hint_text("chapter1.tex"),
                         );
+                        if self.include_kind == "lstinputlisting" {
+                            ui.label("Listing parameters (optional):");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.include_listparams)
+                                    .desired_width(f32::INFINITY)
+                                    .hint_text("language=Python, caption={Example}, label=lst:example"),
+                            );
+                        }
+                        ui.checkbox(&mut self.include_preview, "Show preview")
+                            .on_hover_text("Show the beginning of the file as plain text");
+                        if self.include_preview {
+                            let filename = self.include_name.trim().to_string();
+                            let preview = if filename.is_empty() {
+                                None
+                            } else {
+                                self.read_asset_bytes(&filename)
+                            };
+                            match preview {
+                                Some(bytes) => {
+                                    let text = String::from_utf8_lossy(&bytes);
+                                    let excerpt: String = text.chars().take(2000).collect();
+                                    ui.add_space(4.0);
+                                    egui::Frame::new()
+                                        .fill(self.palette.sunken)
+                                        .stroke(egui::Stroke::new(1.0, self.palette.border))
+                                        .inner_margin(egui::Margin::same(4))
+                                        .show(ui, |ui| {
+                                            egui::ScrollArea::vertical()
+                                                .max_height(140.0)
+                                                .show(ui, |ui| {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(excerpt)
+                                                                .monospace()
+                                                                .size(11.0),
+                                                        )
+                                                        .wrap(),
+                                                    );
+                                                });
+                                        });
+                                }
+                                None if !filename.is_empty() => {
+                                    ui.label(
+                                        RichText::new("Preview unavailable: file not found in the document folder.")
+                                            .small()
+                                            .color(self.palette.warn),
+                                    );
+                                }
+                                None => {}
+                            }
+                        }
+                        ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -2038,8 +2381,15 @@ impl LatexApp {
                             }
                         });
                     }
-                    DialogKind::Note { .. } => {
-                        ui.label("Note text:");
+                    DialogKind::Note { kind } => {
+                        let label = match kind.as_str() {
+                            "Foot" => "Footnote text:",
+                            "Marginal" => "Marginal note text:",
+                            "Note Comment" => "Comment text:",
+                            "Note Greyedout" => "Greyed out note text:",
+                            _ => "Note text:",
+                        };
+                        ui.label(label);
                         ui.add(egui::TextEdit::multiline(&mut self.note_text).desired_rows(4).desired_width(f32::INFINITY));
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {

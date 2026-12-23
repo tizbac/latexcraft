@@ -1102,11 +1102,11 @@ impl LatexApp {
                                                                                     BlockObject::Graphic { run_index, g } => {
                                                                                         let rect = graphic_hit_rect(&hit, g, base_size);
                                                                                         let filename = g.filename().unwrap_or_default();
-                                                                                        let texture = self
-                                                                                            .image_textures
-                                                                                            .get(&filename)
-                                                                                            .and_then(|e| e.texture.as_ref())
-                                                                                            .map(|t| t.id());
+                                                                                        let texture = self.graphics_texture_for(
+                                                                                            &filename,
+                                                                                            g.has_flag("darkModeSensitive"),
+                                                                                            palette.dark,
+                                                                                        );
                                                                                         crate::graphics::paint_graphic(
                                                                                             ui,
                                                                                             &painter,
@@ -1570,11 +1570,11 @@ impl LatexApp {
                                             BlockObject::Graphic { run_index, g } => {
                                                 let rect = graphic_hit_rect(&hit, g, base_size);
                                                 let filename = g.filename().unwrap_or_default();
-                                                let texture = self
-                                                    .image_textures
-                                                    .get(&filename)
-                                                    .and_then(|e| e.texture.as_ref())
-                                                    .map(|t| t.id());
+                                                let texture = self.graphics_texture_for(
+                                                    &filename,
+                                                    g.has_flag("darkModeSensitive"),
+                                                    palette.dark,
+                                                );
                                                 crate::graphics::paint_graphic(
                                                     ui,
                                                     &painter,

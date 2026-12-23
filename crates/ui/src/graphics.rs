@@ -26,6 +26,7 @@ pub const PAGE_TEXT_WIDTH_EM: f32 = 740.0 / REFERENCE_EM_PT;
 pub struct ImageEntry {
     pub hash: u64,
     pub texture: Option<TextureHandle>,
+    pub inverted: Option<TextureHandle>,
     pub dims: Option<(u32, u32)>,
 }
 
@@ -67,6 +68,26 @@ pub fn decode_image(bytes: &[u8]) -> Option<(u32, u32, egui::ColorImage)> {
     }
     let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
     Some((w, h, color))
+}
+
+pub fn invert_color_image(color: &egui::ColorImage) -> egui::ColorImage {
+    let pixels = color
+        .pixels
+        .iter()
+        .map(|c| {
+            Color32::from_rgba_unmultiplied(
+                255u8.saturating_sub(c.r()),
+                255u8.saturating_sub(c.g()),
+                255u8.saturating_sub(c.b()),
+                c.a(),
+            )
+        })
+        .collect();
+    egui::ColorImage {
+        size: color.size,
+        pixels,
+        source_size: color.source_size,
+    }
 }
 
 pub fn load_texture(ctx: &egui::Context, name: &str, color: egui::ColorImage) -> TextureHandle {
@@ -509,12 +530,15 @@ impl LatexApp {
         }
         if let Some((w, h, color)) = decode_image(&bytes) {
             register_dimensions(name, w, h);
+            let inverted_color = invert_color_image(&color);
             let texture = load_texture(ctx, name, color);
+            let inverted = load_texture(ctx, &format!("{name}:inverted"), inverted_color);
             self.image_textures.insert(
                 name.to_string(),
                 ImageEntry {
                     hash,
                     texture: Some(texture),
+                    inverted: Some(inverted),
                     dims: Some((w, h)),
                 },
             );
@@ -525,6 +549,7 @@ impl LatexApp {
                 ImageEntry {
                     hash,
                     texture: None,
+                    inverted: None,
                     dims: None,
                 },
             );
@@ -613,10 +638,18 @@ impl LatexApp {
         self.dialog = Some(DialogKind::Graphics);
     }
 
-    pub(crate) fn graphics_texture(&self, name: &str) -> Option<egui::TextureId> {
-        self.image_textures
-            .get(name)
-            .and_then(|e| e.texture.as_ref())
-            .map(|t| t.id())
+    pub(crate) fn graphics_texture_for(
+        &self,
+        name: &str,
+        invert: bool,
+        dark: bool,
+    ) -> Option<egui::TextureId> {
+        let entry = self.image_textures.get(name)?;
+        let texture = if invert && dark {
+            entry.inverted.as_ref().or(entry.texture.as_ref())
+        } else {
+            entry.texture.as_ref()
+        };
+        texture.map(|t| t.id())
     }
 }

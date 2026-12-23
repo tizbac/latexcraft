@@ -877,6 +877,7 @@ impl GraphicsInset {
             "draft",
             "display",
             "lyxscale",
+            "darkModeSensitive",
             "groupId",
             "special",
         ];
@@ -1390,7 +1391,11 @@ impl Inline {
             Inline::Nested(n) => match n.name() {
                 "Foot" => format!("[footnote: {}]", nested_plain(n).trim()),
                 "Marginal" => format!("[margin note: {}]", nested_plain(n).trim()),
-                "Note" => format!("[note: {}]", nested_plain(n).trim()),
+                "Note" => match n.variant() {
+                    "Comment" => format!("[comment: {}]", nested_plain(n).trim()),
+                    "Greyedout" => format!("[greyed out: {}]", nested_plain(n).trim()),
+                    _ => format!("[note: {}]", nested_plain(n).trim()),
+                },
                 "ERT" => format!("[TeX: {}]", nested_plain(n).trim()),
                 "Flex" if n.variant() == "URL" => nested_plain(n),
                 "Index" => format!("[index: {}]", nested_plain(n).trim()),

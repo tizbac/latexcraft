@@ -526,3 +526,101 @@ fn newpage_space_vspace_phantom_line_and_box_exports() {
         assert!(tex.contains(expected), "missing {expected:?} in:\n{tex}");
     }
 }
+
+#[test]
+fn reference_citation_include_and_note_exports() {
+    let mut doc = Document::new();
+    doc.blocks[0].runs.clear();
+    doc.blocks[0].runs.push(Inline::Command(CommandInset {
+        kind: "ref".into(),
+        props: vec![
+            ("LatexCommand".into(), "formatted".into()),
+            ("reference".into(), "\"fig:star\"".into()),
+            ("nolink".into(), "\"false\"".into()),
+        ],
+    }));
+    doc.blocks[0].runs.push(Inline::Command(CommandInset {
+        kind: "ref".into(),
+        props: vec![
+            ("LatexCommand".into(), "labelonly".into()),
+            ("reference".into(), "\"fig:star\"".into()),
+            ("noprefix".into(), "\"true\"".into()),
+        ],
+    }));
+    doc.blocks[0].runs.push(Inline::Command(CommandInset {
+        kind: "ref".into(),
+        props: vec![
+            ("LatexCommand".into(), "ref".into()),
+            ("reference".into(), "\"sec:intro\"".into()),
+            ("nolink".into(), "\"true\"".into()),
+            ("plural".into(), "\"true\"".into()),
+            ("caps".into(), "\"true\"".into()),
+        ],
+    }));
+    doc.blocks[0].runs.push(Inline::Command(CommandInset {
+        kind: "citation".into(),
+        props: vec![
+            ("LatexCommand".into(), "Citet*".into()),
+            ("key".into(), "\"knuth,lamport\"".into()),
+            ("before".into(), "\"see\"".into()),
+            ("after".into(), "\"p. 3\"".into()),
+            ("literal".into(), "\"true\"".into()),
+        ],
+    }));
+    for (cmd, file, params) in [
+        ("verbatiminput", "code.txt", None),
+        (
+            "lstinputlisting",
+            "main.rs",
+            Some("language=Rust, caption={Main}"),
+        ),
+    ] {
+        let mut props = vec![
+            ("LatexCommand".into(), cmd.into()),
+            ("filename".into(), format!("\"{file}\"")),
+            ("literal".into(), "\"true\"".into()),
+        ];
+        if let Some(p) = params {
+            props.push(("lstparams".into(), format!("\"{p}\"")));
+        }
+        doc.blocks[0].runs.push(Inline::Command(CommandInset {
+            kind: "include".into(),
+            props,
+        }));
+    }
+    for variant in ["Comment", "Greyedout"] {
+        let mut b = Block::new("Plain Layout");
+        b.set_plain_text("note text");
+        doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+            kind: format!("Note {variant}"),
+            opts: vec!["status collapsed".into()],
+            blocks: vec![b],
+            raw_body: vec![],
+        }));
+    }
+    let tex = export_latex(&doc);
+    for expected in [
+        "\\prettyref{fig:star}",
+        "star",
+        "\\ref*{sec:intro}",
+        "\\Citet*[see][p. 3]{knuth,lamport}",
+        "\\verbatiminput{code.txt}",
+        "\\lstinputlisting[language=Rust, caption={Main}]{main.rs}",
+        "\\begin{comment}\nnote text\n\\end{comment}",
+        "\\textcolor{gray}{note text}",
+        "\\usepackage{prettyref}",
+        "\\usepackage{listings}",
+        "\\usepackage{comment}",
+    ] {
+        assert!(tex.contains(expected), "missing {expected:?} in:\n{tex}");
+    }
+    // Round-trip citation/ref props through .lyx.
+    let back = parse_lyx(&write_lyx(&doc)).expect("parse");
+    assert!(back.blocks[0].runs.iter().any(|r| matches!(
+        r,
+        Inline::Command(c)
+            if c.kind == "citation"
+                && c.unquoted("LatexCommand").as_deref() == Some("Citet*")
+                && c.unquoted("before").as_deref() == Some("see")
+    )));
+}
