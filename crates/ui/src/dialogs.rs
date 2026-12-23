@@ -581,6 +581,21 @@ impl LatexApp {
             DialogKind::Symbols => {
                 self.symbol_category = "Greek".to_string();
             }
+            DialogKind::MathMatrix => {
+                self.matrix_env = "pmatrix".to_string();
+                self.matrix_rows = 2;
+                self.matrix_cols = 2;
+            }
+            DialogKind::MathDelimiter => {
+                self.delimiter_left = "(".to_string();
+                self.delimiter_right = ")".to_string();
+                self.delimiter_content = "x".to_string();
+            }
+            DialogKind::MathMacro => {
+                self.macro_name = "mycommand".to_string();
+                self.macro_args = 1;
+                self.macro_body.clear();
+            }
             DialogKind::DocumentSettings => {
                 self.settings_class = self.doc.header.textclass();
                 self.settings_language = self.doc.header.language();
@@ -1705,6 +1720,84 @@ impl LatexApp {
                 }));
                 self.status = format!("External material {file} inserted");
             }
+            DialogKind::MathMatrix => {
+                let rows = self.matrix_rows.clamp(1, 20);
+                let cols = self.matrix_cols.clamp(1, 20);
+                let env = match self.matrix_env.as_str() {
+                    "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "matrix" | "cases"
+                    | "aligned" | "gathered" => self.matrix_env.clone(),
+                    _ => "pmatrix".to_string(),
+                };
+                let mut body = String::new();
+                for r in 0..rows {
+                    for c in 0..cols {
+                        if c > 0 {
+                            body.push_str(" & ");
+                        }
+                        let _ = r;
+                    }
+                    if r + 1 < rows {
+                        body.push_str(" \\\\ ");
+                    }
+                }
+                let source = if env == "aligned" || env == "gathered" {
+                    format!("\\begin{{{env}}}\n{body}\n\\end{{{env}}}")
+                } else if env == "cases" {
+                    format!("\\begin{{cases}}\n{body}\n\\end{{cases}}")
+                } else {
+                    format!("\\begin{{{env}}}\n{body}\n\\end{{{env}}}")
+                };
+                let pos = self
+                    .selected
+                    .clone()
+                    .unwrap_or_else(|| vec![self.doc.blocks.len().saturating_sub(1)]);
+                self.push_undo();
+                let mut b = Block::new("Standard");
+                b.runs.push(Inline::Formula {
+                    source: format!("{source}"),
+                });
+                insert_after_public(&mut self.doc.blocks, &pos, b);
+                self.selected = Some(next_after_public(&pos, &self.doc.blocks));
+                self.dirty = true;
+                self.rebuild_cache();
+                self.status = format!("{env} matrix inserted");
+            }
+            DialogKind::MathDelimiter => {
+                let left = self.delimiter_left.trim();
+                let right = self.delimiter_right.trim();
+                let content = self.delimiter_content.trim();
+                if content.is_empty() {
+                    return;
+                }
+                let source = format!("$\\left{left} {content} \\right{right}$");
+                self.append_inline(Inline::Formula { source });
+                self.status = "Delimited formula inserted".to_string();
+            }
+            DialogKind::MathMacro => {
+                let name = self.macro_name.trim().trim_start_matches('\\').to_string();
+                if name.is_empty() {
+                    return;
+                }
+                let args = self.macro_args.min(9);
+                let mut preamble = self.doc.header.preamble().unwrap_or_default();
+                if !preamble.ends_with('\n') && !preamble.is_empty() {
+                    preamble.push('\n');
+                }
+                let definition = if args == 0 {
+                    format!("\\newcommand{{\\{name}}}{{{}}}", self.macro_body.trim())
+                } else {
+                    format!(
+                        "\\newcommand{{\\{name}}}[{args}]{{{}}}",
+                        self.macro_body.trim()
+                    )
+                };
+                preamble.push_str(&definition);
+                preamble.push('\n');
+                self.push_undo();
+                self.doc.header.set_preamble(&preamble);
+                self.dirty = true;
+                self.status = format!("Macro \\{name} added to preamble");
+            }
             DialogKind::DocumentSettings => {
                 let class = self.settings_class.trim().to_string();
                 let lang = self.settings_language.trim().to_string();
@@ -2180,6 +2273,9 @@ impl LatexApp {
             DialogKind::Listings => "Insert Program Listing",
             DialogKind::External => "Insert External Material",
             DialogKind::Bibtex => "Insert Bibliography",
+            DialogKind::MathMatrix => "Insert Matrix",
+            DialogKind::MathDelimiter => "Insert Delimiters",
+            DialogKind::MathMacro => "Define Math Macro",
             DialogKind::Symbols => "Symbols",
             DialogKind::Space => "Insert Space",
             DialogKind::Box => "Insert Box",
@@ -4897,6 +4993,120 @@ impl LatexApp {
                             egui::TextEdit::singleline(&mut self.bib_options)
                                 .desired_width(f32::INFINITY)
                                 .hint_text("heading=bibintoc, …"),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::MathMatrix => {
+                        egui::Grid::new("matrix_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("Environment:");
+                                egui::ComboBox::from_id_salt("matrix_env_combo")
+                                    .selected_text(self.matrix_env.clone())
+                                    .show_ui(ui, |ui| {
+                                        for (v, label) in [
+                                            ("pmatrix", "pmatrix ( )"),
+                                            ("bmatrix", "bmatrix [ ]"),
+                                            ("Bmatrix", "Bmatrix { }"),
+                                            ("vmatrix", "vmatrix | |"),
+                                            ("Vmatrix", "Vmatrix ‖ ‖"),
+                                            ("matrix", "matrix"),
+                                            ("cases", "cases"),
+                                            ("aligned", "aligned"),
+                                            ("gathered", "gathered"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(self.matrix_env == v, label)
+                                                .clicked()
+                                            {
+                                                self.matrix_env = v.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("Rows:");
+                                ui.add(egui::DragValue::new(&mut self.matrix_rows).range(1..=20));
+                                ui.end_row();
+                                ui.label("Columns:");
+                                ui.add(egui::DragValue::new(&mut self.matrix_cols).range(1..=20));
+                                ui.end_row();
+                            });
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::MathDelimiter => {
+                        egui::Grid::new("delimiter_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("Left delimiter:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.delimiter_left)
+                                        .desired_width(80.0)
+                                        .hint_text("(, [, \\{, |"),
+                                );
+                                ui.end_row();
+                                ui.label("Right delimiter:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.delimiter_right)
+                                        .desired_width(80.0)
+                                        .hint_text("), ], \\}, |"),
+                                );
+                                ui.end_row();
+                            });
+                        ui.label("Content:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.delimiter_content)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::MathMacro => {
+                        ui.horizontal(|ui| {
+                            ui.label("Macro name:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.macro_name)
+                                    .desired_width(160.0)
+                                    .hint_text("mycommand"),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Arguments:");
+                            ui.add(egui::DragValue::new(&mut self.macro_args).range(0..=9));
+                        });
+                        ui.label("Definition body:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.macro_body)
+                                .font(egui::FontId::monospace(12.0))
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("#1 + #2"),
+                        );
+                        ui.label(
+                            RichText::new("Adds a \\newcommand definition to the LaTeX preamble.")
+                                .small()
+                                .color(self.palette.muted),
                         );
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {

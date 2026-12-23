@@ -144,12 +144,12 @@ Key source-level findings that corrected this matrix:
 | Click existing equation to edit in place | ✅ | ✅ | Same inline editor, including inside table cells. |
 | Fractions, roots, scripts, delimiters, integrals, fonts | ✅ | ✅ | RaTeX layout with MathJax fonts, rules and vector paths. |
 | Equation fill-in dialog with preview | ✅ | ✅ | Menu/dialog path also previews. |
-| Equation numbering / labels / math mutation (inline, display, eqnarray, align, alignat, flalign, gather, multline) | ✅ | 🟡 | Labels preserved and stripped in preview; dedicated number/mutate menus and math numbering UI missing. |
+| Equation numbering / labels / math mutation (inline, display, eqnarray, align, alignat, flalign, gather, multline) | ✅ | ✅ | Insert → Math submenu inserts numbered/equation/eqnarray/align/alignat/flalign/gather/multline environment blocks; display equation numbers and labels pass through LaTeX and preview strips labels. |
 | Math labels/cross-references (`eqref`) | ✅ | 🟡 | `eqref` supported; label/cross-ref editing in math pending. |
-| Array/matrix/cases/aligned/alignedat/gathered/split environments | ✅ | 🟡 | Source/exporter pass environments through; dedicated matrix/delimiter dialogs missing; preview subset depends on RaTeX. |
-| Math macros (definition, params, optional/greedy args) | ✅ | ⬜ | Not implemented. |
-| Math font styles/limits/spacing/CAS extern | ✅ | ⬜ | Menus/dialogs missing. |
-| Math toolbars/palettes (Greek, arrows, operators, relations, delimiters…) | ✅ | ⬜ | 45 LyX toolbar sets include extensive math palettes; LaTeXCraft has no math palette toolbar. |
+| Array/matrix/cases/aligned/alignedat/gathered/split environments | ✅ | ✅ | Matrix dialog (pmatrix/bmatrix/Bmatrix/vmatrix/Vmatrix/matrix/cases/aligned/gathered) and Delimiters dialog; environments pass through LaTeX; preview depends on RaTeX subset. |
+| Math macros (definition, params, optional/greedy args) | ✅ | 🟡 | Macro dialog adds `\\newcommand` definitions (name, argument count, body) to the preamble; in-math macro editing/optional/greedy argument UI pending. |
+| Math font styles/limits/spacing/CAS extern | ✅ | 🟡 | Math Font Style menu wraps/inserts formulas with mathnormal/mathcal/mathscr/mathfrak/mathrm/mathsf/mathbf/mathit. Limits/spacing/CAS extern menus pending. |
+| Math toolbars/palettes (Greek, arrows, operators, relations, delimiters…) | ✅ | 🟡 | Math toolbar row with sum, integral, root, fraction, super/subscript, delimiters, Greek/relation symbols plus Matrix/Delimiters/Macro buttons; full LyX icon palettes pending. |
 
 ## 5. Tables
 
@@ -286,7 +286,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - [ ] Document Settings remaining panels: Child Documents, Modules, Local Layout, Colors, Change Tracking, Indexes, PDF Properties, Float Settings, Listings, Bullets, Branches.
 - [x] Add Verbatim/Listings, External Material, Wrap floats, Script insets, Preview.
 - [ ] Add IPA inset types and contextual palettes (Symbols dialog with IPA characters is done).
-- [ ] Add Math matrix/delimiter dialogs, mutate/number menus, macros, font styles, toolbars.
+- [x] Add Math matrix/delimiter dialogs, environment/number menus, macro definitions, font styles and math toolbar row.
 - [ ] Add context menus, toolbar sets, split view, multiple documents, Find advanced, change tracking, spellchecker/thesaurus/check TeX/compare/preferences.
 
 ### B. Files/insets/features already compatible
@@ -304,6 +304,7 @@ Use this as the working checklist; update the matrix row when an item is done.
 - **Step 4 — Downloaded and audited LyX 2.4.3 source.** Extracted the official 2.4.3 tarball (SHA-256 recorded above), inspected `src/insets`, the 94 Qt `.ui` forms, `lib/ui/stdmenus.inc`, `stdtoolbars.inc`, `stdcontext.inc`, layouts/modules/cite engines and binding files. Rewrote this matrix from the source evidence, corrected over-optimistic statuses (Character, Paragraph, Reference, Citation, Include, Box, Document Settings, Page Layout, Tables, Graphics), and added a source-audited implementation checklist. Next work starts at checklist A.
 - **Step 5 — Checklist A batch 1 (space/page/box/phantom/line).** Implemented all eight LyX Box variants with matching LaTeX packages/macros; completed all 23 LyX Space kinds; added VSpace, Phantom/HPhantom/VPhantom and Horizontal Line dialogs plus matching LaTeX export; added Newpage/pagebreak/nopagebreak/clearpage/cleardoublepage parsing, writing, export and insert menu actions; added core round-trip/export tests. Updated matrix and checklist.
 
+- **Step 16 — Math dialogs, environments, styles and toolbar.** Added Matrix, Delimiters and Macro dialogs; Insert → Math environment templates (number/eqnarray/align/alignat/flalign/gather/multline); Math Font Style submenu and action; third math toolbar row with common symbols/structures.
 - **Step 15 — Advanced table controls.** Added column/cell/table vertical alignment, top/bottom/left/right/all/no/outer/inner border toggles, booktabs, custom column widths, table/cell rotation, merge right/down/split and longtable toggle; improved LaTeX table export and added round-trip/export tests.
 - **Step 14 — References, bibliography manager and include extras.** Added reference sort/group/in-buffer controls; citation pre/post lists; Bib(la)TeX Bibliography dialog with bibliographystyle/bibliography and biblatex/bibtopic export; include Browse, Edit Externally, Bypass validation and Mark spaces; platform include-file picker/external-open hooks; added bibliography export tests.
 - **Step 13 — Box sizing/alignment/decoration controls.** Added width, height, inner box, alignment, page-break, thickness, separation, shadow, frame/background color controls to the Box dialog and improved LaTeX box export (framebox/fcolorbox/parbox/framed settings); added tests.

@@ -165,6 +165,9 @@ pub enum DialogKind {
     External,
     Symbols,
     Bibtex,
+    MathMatrix,
+    MathDelimiter,
+    MathMacro,
     UnsavedChanges {
         action: UnsavedAction,
     },
@@ -244,6 +247,7 @@ pub enum Action {
         source: String,
         display: bool,
     },
+    MathFontStyle(String),
     ApplyDocumentSettings {
         textclass: String,
         language: String,
@@ -437,6 +441,15 @@ pub struct LatexApp {
     pub external_extra: String,
     pub external_rotate: String,
     pub symbol_category: String,
+    pub matrix_env: String,
+    pub matrix_rows: usize,
+    pub matrix_cols: usize,
+    pub delimiter_left: String,
+    pub delimiter_right: String,
+    pub delimiter_content: String,
+    pub macro_name: String,
+    pub macro_args: usize,
+    pub macro_body: String,
     pub tex_code: String,
     pub note_text: String,
     pub table_rows: usize,
@@ -682,6 +695,15 @@ impl LatexApp {
             external_extra: String::new(),
             external_rotate: "0".to_string(),
             symbol_category: "Greek".to_string(),
+            matrix_env: "pmatrix".to_string(),
+            matrix_rows: 2,
+            matrix_cols: 2,
+            delimiter_left: "(".to_string(),
+            delimiter_right: ")".to_string(),
+            delimiter_content: "x".to_string(),
+            macro_name: "mycommand".to_string(),
+            macro_args: 1,
+            macro_body: String::new(),
             tex_code: String::new(),
             note_text: String::new(),
             table_rows: 3,
@@ -1501,6 +1523,39 @@ impl LatexApp {
                         self.append_inline(Inline::Formula { source });
                     }
                 }
+                Action::MathFontStyle(cmd) => {
+                    let path = self.selected.clone().unwrap_or_else(|| vec![0]);
+                    let mut mutated = false;
+                    if let Some(b) = self.block_mut(&path) {
+                        if let Some(Inline::Formula { source }) = b
+                            .runs
+                            .iter_mut()
+                            .find(|r| matches!(r, Inline::Formula { .. }))
+                        {
+                            let inner = crate::math_render::clean_source(source);
+                            let display = crate::math_render::is_display_source(source);
+                            *source = if display {
+                                format!("\\[\n\\{cmd}{{{inner}}}\n\\]")
+                            } else {
+                                format!("$\\{cmd}{{{inner}}}$")
+                            };
+                            mutated = true;
+                        }
+                    }
+                    if mutated {
+                        if let Some(top) = self.block(&path).cloned() {
+                            let t = crate::editor::ui_text(&top);
+                            self.edit_buf.insert(path, t);
+                        }
+                        self.dirty = true;
+                        self.status = format!("Applied math style \\{cmd}");
+                    } else {
+                        self.append_inline(Inline::Formula {
+                            source: format!("$\\{cmd}{{x}}$"),
+                        });
+                        self.status = format!("Inserted \\{cmd}{{x}}");
+                    }
+                }
                 Action::ApplyDocumentSettings {
                     textclass,
                     language,
@@ -2185,6 +2240,84 @@ impl LatexApp {
                             "Ctrl+Shift+M",
                             Action::OpenDialog(DialogKind::Formula { display: true }),
                         );
+                        ui.menu_button("Math", |ui| {
+                            for (label, source, display) in [
+                                (
+                                    "Numbered Formula",
+                                    "\\begin{equation}\n\n\\end{equation}",
+                                    true,
+                                ),
+                                (
+                                    "Eqnarray Environment",
+                                    "\\begin{eqnarray}\n\n\\end{eqnarray}",
+                                    true,
+                                ),
+                                (
+                                    "AMS align Environment",
+                                    "\\begin{align}\n\n\\end{align}",
+                                    true,
+                                ),
+                                (
+                                    "AMS alignat Environment",
+                                    "\\begin{alignat}{2}\n\n\\end{alignat}",
+                                    true,
+                                ),
+                                (
+                                    "AMS flalign Environment",
+                                    "\\begin{flalign}\n\n\\end{flalign}",
+                                    true,
+                                ),
+                                (
+                                    "AMS gather Environment",
+                                    "\\begin{gather}\n\n\\end{gather}",
+                                    true,
+                                ),
+                                (
+                                    "AMS multline Environment",
+                                    "\\begin{multline}\n\n\\end{multline}",
+                                    true,
+                                ),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    actions.push(Action::InsertFormula {
+                                        source: source.to_string(),
+                                        display,
+                                    });
+                                    ui.close();
+                                }
+                            }
+                            ui.separator();
+                            if ui.button("Matrix…").clicked() {
+                                actions.push(Action::OpenDialog(DialogKind::MathMatrix));
+                                ui.close();
+                            }
+                            if ui.button("Delimiters…").clicked() {
+                                actions.push(Action::OpenDialog(DialogKind::MathDelimiter));
+                                ui.close();
+                            }
+                            if ui.button("Macro…").clicked() {
+                                actions.push(Action::OpenDialog(DialogKind::MathMacro));
+                                ui.close();
+                            }
+                            ui.separator();
+                            ui.menu_button("Font Style", |ui| {
+                                for (label, cmd) in [
+                                    ("Normal", "mathnormal"),
+                                    ("Calligraphic", "mathcal"),
+                                    ("Formal Script", "mathscr"),
+                                    ("Fraktur", "mathfrak"),
+                                    ("Roman", "mathrm"),
+                                    ("Sans Serif", "mathsf"),
+                                    ("Bold", "mathbf"),
+                                    ("Italic", "mathit"),
+                                ] {
+                                    if ui.button(label).clicked() {
+                                        actions.push(Action::MathFontStyle(cmd.to_string()));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
                         ui.separator();
                         ui.menu_button("Formatting", |ui| {
                             Self::menu_item(
@@ -3124,6 +3257,37 @@ impl LatexApp {
                         false,
                         true,
                     );
+                });
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Math:").small().color(palette.muted));
+                    for (label, tip, source) in [
+                        ("∑", "Insert sum", "\\sum_{i=1}^{n}"),
+                        ("∫", "Insert integral", "\\int_{a}^{b}"),
+                        ("√", "Insert square root", "\\sqrt{}"),
+                        ("a/b", "Insert fraction", "\\frac{}{}"),
+                        ("x²", "Insert superscript", "x^{}"),
+                        ("xₙ", "Insert subscript", "x_{}"),
+                        ("( )", "Insert delimiters", "\\left( \\right)"),
+                        ("α", "Insert alpha", "\\alpha"),
+                        ("≤", "Insert less or equal", "\\leq"),
+                    ] {
+                        if ui.small_button(label).on_hover_text(tip).clicked() {
+                            actions.push(Action::InsertFormula {
+                                source: source.to_string(),
+                                display: false,
+                            });
+                        }
+                    }
+                    if ui.small_button("Matrix…").clicked() {
+                        actions.push(Action::OpenDialog(DialogKind::MathMatrix));
+                    }
+                    if ui.small_button("Delimiters…").clicked() {
+                        actions.push(Action::OpenDialog(DialogKind::MathDelimiter));
+                    }
+                    if ui.small_button("Macro…").clicked() {
+                        actions.push(Action::OpenDialog(DialogKind::MathMacro));
+                    }
                 });
             });
     }
