@@ -1,0 +1,38 @@
+[package]
+name = "latexcraft-web"
+description = "LaTeXCraft in the browser (WebAssembly): edit LyX documents and save or export .tex/.zip"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "latexcraft-web"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+latexcraft-core = { workspace = true }
+latexcraft-ui = { workspace = true }
+craft-theme = { workspace = true }
+craft-host = { workspace = true }
+craft-settings = { workspace = true }
+craft-platform = { workspace = true, features = ["appearance"], default-features = false }
+egui = { workspace = true, features = ["default_fonts"] }
+eframe = { workspace = true }
+log = "0.4"
+web-time = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement",
+    "HtmlInputElement", "Blob", "BlobPropertyBag", "Url", "Location",
+    "Event", "EventTarget", "File", "FileList", "FileReader", "DataTransfer",
+    "HtmlAnchorElement", "CssStyleDeclaration",
+] }

@@ -1,0 +1,83 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/math",
+    "crates/ui",
+    "crates/cli",
+    "apps/latexcraft",
+    "apps/latexcraft-web",
+    "xtask",
+]
+default-members = ["crates/core", "crates/math", "crates/ui", "crates/cli", "apps/latexcraft", "apps/latexcraft-web", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.95"
+repository = "https://github.com/tizbac/latexcraft"
+
+[workspace.dependencies]
+latexcraft-core = { path = "crates/core" }
+latexcraft-math = { path = "crates/math" }
+latexcraft-ui = { path = "crates/ui" }
+
+# StoryTold craft libraries from the checked-out storytold/craft-libs workspace.
+craft-flow = { path = "/tmp/opencode/craft-libs/crates/flow" }
+craft-latex = { path = "/tmp/opencode/craft-libs/crates/latex" }
+craft-math = { path = "/tmp/opencode/craft-libs/crates/math" }
+craft-wordmodel = { path = "/tmp/opencode/craft-libs/crates/wordmodel" }
+craft-theme = { path = "/tmp/opencode/craft-libs/crates/theme" }
+craft-host = { path = "/tmp/opencode/craft-libs/crates/host" }
+craft-settings = { path = "/tmp/opencode/craft-libs/crates/settings" }
+craft-platform = { path = "/tmp/opencode/craft-libs/crates/platform" }
+craft-dialogs = { path = "/tmp/opencode/craft-libs/crates/dialogs" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+log = "0.4"
+# RaTeX LaTeX math layout (MIT), same pinned release GridCraft uses.
+ratex-parser = "=0.1.14"
+ratex-layout = "=0.1.14"
+ratex-types = "=0.1.14"
+ratex-font = "=0.1.14"
+web-time = "1.1"
+egui = { version = "0.37", default-features = false }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "accesskit", "x11", "wayland", "clipboard"] }
+rfd = "0.17"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = 0
+
+# The framework patches required by storytold/craft-libs (its egui/winit forks and vendored skrifa).
+[patch.crates-io]
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
+winit = { git = "https://github.com/storytold/winit.git", rev = "60d49bec0ab21a0f085dd0f89587771d42fdeda4" }
+skrifa = { path = "/tmp/opencode/craft-libs/vendor/skrifa" }

@@ -1,0 +1,2555 @@
+//! LaTeXCraft's shared LyX-style editor UI.
+//!
+//! The same [`LatexApp`] runs in the native desktop app and in the browser (WebAssembly).
+//! Platform file dialogs, downloads, and system-LaTeX compilation sit behind [`Platform`].
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use eframe::egui;
+use egui::{FontId, Key, Modifiers, RichText};
+use latexcraft_core::{
+    Align, Block, CharFmt, CommandInset, CompileResult, Document, Engine, GraphicsInset, Inline,
+    NestedInset, Table,
+};
+
+pub mod dialogs;
+pub mod editor;
+pub mod icons;
+pub mod math_render;
+pub mod theme;
+
+use theme::Palette;
+
+/// Formats the app can save or export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveFormat {
+    Lyx,
+    Tex,
+    Zip,
+    Pdf,
+}
+
+impl SaveFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            SaveFormat::Lyx => "lyx",
+            SaveFormat::Tex => "tex",
+            SaveFormat::Zip => "zip",
+            SaveFormat::Pdf => "pdf",
+        }
+    }
+}
+
+/// A file returned by the platform's Open action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub path: Option<PathBuf>,
+}
+
+/// The platform-specific operations the editor needs.
+pub trait Platform {
+    /// Ask the user for a file; the result arrives through [`Platform::poll_open`].
+    fn request_open(&mut self, ctx: &egui::Context);
+    /// Take a file that finished opening.
+    fn poll_open(&mut self) -> Option<OpenedFile>;
+    /// Show a Save As dialog (native) or download (web).
+    fn save_as(
+        &mut self,
+        format: SaveFormat,
+        suggested_name: &str,
+        bytes: &[u8],
+    ) -> Result<Option<PathBuf>, String>;
+    /// Write to an already known path (native) or download under its file name (web).
+    fn save_path(&mut self, format: SaveFormat, path: &Path, bytes: &[u8]) -> Result<(), String>;
+    /// Compile to PDF with the system's LaTeX (desktop only).
+    fn compile_pdf(
+        &mut self,
+        doc: &Document,
+        source_dir: Option<&Path>,
+        engine: Engine,
+    ) -> Result<CompileResult, String>;
+    /// Open a compiled PDF for viewing.
+    fn view_pdf(&mut self, pdf: &[u8], name: &str);
+    /// Pair the app's name with its window.
+    fn set_window_title(&mut self, title: &str);
+    fn is_web(&self) -> bool;
+}
+
+/// Which dialog is currently open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DialogKind {
+    About,
+    Shortcuts,
+    Statistics,
+    DocumentSettings,
+    Formula {
+        display: bool,
+    },
+    EditFormula {
+        path: Vec<usize>,
+        index: usize,
+        display: bool,
+    },
+    Table,
+    Graphics,
+    Link,
+    Label,
+    Reference,
+    Citation,
+    Include,
+    Url,
+    Note {
+        kind: String,
+    },
+    TexCode,
+    Find,
+}
+
+/// Character formatting the toolbar toggles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FmtToggle {
+    Bold,
+    Emph,
+    Underline,
+    Typewriter,
+    Strikeout,
+    Noun,
+    SmallCaps,
+    Sans,
+    Roman,
+    Reset,
+}
+
+/// Things a user action can ask the app to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    New,
+    Open,
+    OpenPath(PathBuf),
+    Save,
+    SaveAs,
+    ExportTex,
+    ExportZip,
+    Compile {
+        view: bool,
+    },
+    Quit,
+    Undo,
+    Redo,
+    ToggleFind,
+    FindNext,
+    ReplaceAll,
+    SetLayout(String),
+    InsertLayout(String),
+    InsertParagraph,
+    DeleteParagraph,
+    MoveUp,
+    MoveDown,
+    Indent,
+    Outdent,
+    ToggleFmt(FmtToggle),
+    Align(Align),
+    OpenDialog(DialogKind),
+    CloseDialog,
+    ConfirmDialog,
+    InsertCommand(CommandInset),
+    InsertInline(Inline),
+    InsertBlock(Block),
+    ToggleOutline,
+    ToggleSource,
+    ToggleLog,
+    ToggleDark,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Fullscreen,
+    OpenLoaded(OpenedFile),
+    Status(String),
+    SetDirty,
+    InsertGraphic(GraphicsInset),
+    InsertTable(Table),
+    InsertNote {
+        kind: String,
+        text: String,
+    },
+    InsertTexCode(String),
+    InsertFormula {
+        source: String,
+        display: bool,
+    },
+    ApplyDocumentSettings {
+        textclass: String,
+        language: String,
+        papersize: String,
+        fontsize: String,
+        preamble: String,
+        engine: Engine,
+    },
+}
+
+/// An equation being edited directly in the document (no dialog).
+#[derive(Clone, Debug)]
+pub struct InlineFormulaEdit {
+    pub path: Vec<usize>,
+    pub index: usize,
+    pub text: String,
+    pub original: String,
+    pub display: bool,
+    pub focus_requested: bool,
+    pub had_focus: bool,
+}
+
+/// The LaTeXCraft application.
+pub struct LatexApp {
+    pub doc: Document,
+    pub path: Option<PathBuf>,
+    pub file_name: String,
+    pub dirty: bool,
+    pub backend: Box<dyn Platform>,
+    pub host: Arc<craft_host::Host>,
+    host_installed: bool,
+    pub palette: Palette,
+    pub dark: bool,
+    pub zoom: f32,
+    pub show_outline: bool,
+    pub show_source: bool,
+    pub show_log: bool,
+    pub selected: Option<Vec<usize>>,
+    pub selection_range: Option<(usize, usize)>,
+    pub edit_buf: HashMap<Vec<usize>, String>,
+    pub focus_prev: Option<Vec<usize>>,
+    pub scroll_to: Option<Vec<usize>>,
+    pub undo: Vec<Document>,
+    pub redo: Vec<Document>,
+    pub status: String,
+    pub find_open: bool,
+    pub find_query: String,
+    pub replace_query: String,
+    pub find_index: usize,
+    pub dialog: Option<DialogKind>,
+    pub formula_text: String,
+    pub graphics_name: String,
+    pub graphics_scale: String,
+    pub link_url: String,
+    pub link_text: String,
+    pub label_name: String,
+    pub ref_name: String,
+    pub cite_key: String,
+    pub include_name: String,
+    pub tex_code: String,
+    pub note_text: String,
+    pub table_rows: usize,
+    pub table_cols: usize,
+    pub settings_class: String,
+    pub settings_language: String,
+    pub settings_paper: String,
+    pub settings_font: String,
+    pub settings_preamble: String,
+    pub engine: Engine,
+    pub compile_log: Option<String>,
+    pub pdf: Option<Vec<u8>>,
+    pub pdf_name: String,
+    pub recent: Vec<PathBuf>,
+    pub show_about_first_run: bool,
+    last_title: String,
+    fonts_installed: bool,
+    pub inline_formula: Option<InlineFormulaEdit>,
+    pub focus_request: Option<Vec<usize>>,
+}
+
+impl LatexApp {
+    pub fn new(backend: Box<dyn Platform>) -> Self {
+        let host = Arc::new(
+            craft_host::Host::builder(craft_host::AppInfo {
+                id: "latexcraft",
+                name: "LaTeXCraft",
+                version: env!("CARGO_PKG_VERSION"),
+            })
+            .build(),
+        );
+        let palette = Palette::for_mode(false);
+        let mut app = Self {
+            doc: Document::new(),
+            path: None,
+            file_name: "Untitled.lyx".to_string(),
+            dirty: false,
+            backend,
+            host,
+            host_installed: false,
+            palette,
+            dark: false,
+            zoom: 100.0,
+            show_outline: false,
+            show_source: false,
+            show_log: false,
+            selected: Some(vec![0]),
+            selection_range: None,
+            edit_buf: HashMap::new(),
+            focus_prev: None,
+            scroll_to: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            status: "Untitled LyX document".to_string(),
+            find_open: false,
+            find_query: String::new(),
+            replace_query: String::new(),
+            find_index: 0,
+            dialog: None,
+            formula_text: String::new(),
+            graphics_name: String::new(),
+            graphics_scale: "100".to_string(),
+            link_url: String::new(),
+            link_text: String::new(),
+            label_name: String::new(),
+            ref_name: String::new(),
+            cite_key: String::new(),
+            include_name: String::new(),
+            tex_code: String::new(),
+            note_text: String::new(),
+            table_rows: 3,
+            table_cols: 3,
+            settings_class: "article".to_string(),
+            settings_language: "english".to_string(),
+            settings_paper: "default".to_string(),
+            settings_font: "default".to_string(),
+            settings_preamble: String::new(),
+            engine: Engine::Auto,
+            compile_log: None,
+            pdf: None,
+            pdf_name: String::new(),
+            recent: Vec::new(),
+            show_about_first_run: false,
+            last_title: String::new(),
+            fonts_installed: false,
+            inline_formula: None,
+            focus_request: None,
+        };
+        app.rebuild_cache();
+        app
+    }
+
+    pub fn open_file_at_start(&mut self, path: PathBuf) {
+        if let Ok(bytes) = std::fs::read(&path) {
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("document.lyx")
+                .to_string();
+            self.load_opened(OpenedFile {
+                name,
+                bytes,
+                path: Some(path),
+            });
+        }
+    }
+
+    pub fn rebuild_cache(&mut self) {
+        fn walk(blocks: &[Block], prefix: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, String)>) {
+            for (i, b) in blocks.iter().enumerate() {
+                prefix.push(i);
+                out.push((prefix.clone(), crate::editor::ui_text(b)));
+                walk(&b.deeper, prefix, out);
+                prefix.pop();
+            }
+        }
+        let mut entries = Vec::new();
+        walk(&self.doc.blocks, &mut Vec::new(), &mut entries);
+        self.edit_buf.clear();
+        for (path, text) in entries {
+            self.edit_buf.insert(path, text);
+        }
+    }
+
+    pub fn block(&self, path: &[usize]) -> Option<&Block> {
+        let (last, rest) = path.split_last()?;
+        let mut blocks = &self.doc.blocks;
+        for idx in rest {
+            let b = blocks.get(*idx)?;
+            blocks = &b.deeper;
+        }
+        blocks.get(*last)
+    }
+
+    pub fn block_mut(&mut self, path: &[usize]) -> Option<&mut Block> {
+        let (last, rest) = path.split_last()?;
+        let mut blocks = &mut self.doc.blocks;
+        for idx in rest {
+            let b = blocks.get_mut(*idx)?;
+            blocks = &mut b.deeper;
+        }
+        blocks.get_mut(*last)
+    }
+
+    pub fn selected_block(&self) -> Option<&Block> {
+        self.selected.as_deref().and_then(|p| self.block(p))
+    }
+
+    pub fn push_undo(&mut self) {
+        if self.undo.last() != Some(&self.doc) {
+            self.undo.push(self.doc.clone());
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+    }
+
+    pub fn undo_action(&mut self) {
+        if let Some(prev) = self.undo.pop() {
+            self.redo.push(std::mem::replace(&mut self.doc, prev));
+            self.dirty = true;
+            self.selected = Some(vec![0]);
+            self.focus_prev = None;
+            self.rebuild_cache();
+            self.status = "Undo".to_string();
+        }
+    }
+
+    pub fn redo_action(&mut self) {
+        if let Some(next) = self.redo.pop() {
+            self.undo.push(std::mem::replace(&mut self.doc, next));
+            self.dirty = true;
+            self.rebuild_cache();
+            self.status = "Redo".to_string();
+        }
+    }
+
+    pub fn load_opened(&mut self, file: OpenedFile) {
+        let is_tex = file.name.to_ascii_lowercase().ends_with(".tex");
+        let result = if is_tex {
+            latexcraft_core::import_tex(&file.bytes)
+        } else {
+            let text = String::from_utf8_lossy(&file.bytes);
+            latexcraft_core::parse_lyx(&text).map_err(|e| e.to_string())
+        };
+        match result {
+            Ok(doc) => {
+                self.doc = doc;
+                self.path = if is_tex { None } else { file.path.clone() };
+                self.file_name = if is_tex {
+                    let stem = file.name.trim_end_matches(".tex").trim_end_matches(".TEX");
+                    format!("{stem}.lyx")
+                } else {
+                    file.name.clone()
+                };
+                self.dirty = false;
+                self.undo.clear();
+                self.redo.clear();
+                self.selected = Some(vec![0]);
+                self.focus_prev = None;
+                self.inline_formula = None;
+                self.focus_request = None;
+                self.rebuild_cache();
+                if let Some(p) = file.path {
+                    self.recent.retain(|r| r != &p);
+                    self.recent.insert(0, p);
+                    self.recent.truncate(10);
+                }
+                self.status = format!("Document {} is open.", self.file_name);
+            }
+            Err(e) => {
+                self.status = format!("Could not open {}: {e}", file.name);
+            }
+        }
+    }
+
+    fn document_bytes(&self, format: SaveFormat) -> Result<Vec<u8>, String> {
+        match format {
+            SaveFormat::Lyx => Ok(latexcraft_core::write_lyx(&self.doc).into_bytes()),
+            SaveFormat::Tex => Ok(latexcraft_core::export_latex(&self.doc).into_bytes()),
+            SaveFormat::Zip => {
+                let stem = self.file_stem();
+                latexcraft_core::export_zip(
+                    &self.doc,
+                    &stem,
+                    self.path.as_deref().and_then(Path::parent),
+                )
+            }
+            SaveFormat::Pdf => self
+                .pdf
+                .clone()
+                .ok_or_else(|| "No compiled PDF is available.".to_string()),
+        }
+    }
+
+    pub fn file_stem(&self) -> String {
+        let s = self
+            .file_name
+            .trim_end_matches(".lyx")
+            .trim_end_matches(".tex");
+        if s.is_empty() {
+            "document".to_string()
+        } else {
+            s.to_string()
+        }
+    }
+
+    fn save_current(&mut self) {
+        let format = if self
+            .path
+            .as_ref()
+            .and_then(|p| p.extension())
+            .is_some_and(|e| e.eq_ignore_ascii_case("tex"))
+        {
+            SaveFormat::Tex
+        } else {
+            SaveFormat::Lyx
+        };
+        let bytes = match self.document_bytes(format) {
+            Ok(b) => b,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        if let Some(path) = self.path.clone() {
+            match self.backend.save_path(format, &path, &bytes) {
+                Ok(()) => {
+                    self.dirty = false;
+                    self.status = format!("Saved {}", path.display());
+                }
+                Err(e) => self.status = format!("Save failed: {e}"),
+            }
+        } else {
+            self.save_as(format);
+        }
+    }
+
+    fn save_as(&mut self, format: SaveFormat) {
+        let bytes = match self.document_bytes(format) {
+            Ok(b) => b,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        let suggested = format!("{}.{}", self.file_stem(), format.extension());
+        match self.backend.save_as(format, &suggested, &bytes) {
+            Ok(path) => {
+                if let Some(path) = path {
+                    if format == SaveFormat::Lyx {
+                        self.path = Some(path.clone());
+                        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                            self.file_name = name.to_string();
+                        }
+                        self.dirty = false;
+                        self.recent.retain(|r| r != &path);
+                        self.recent.insert(0, path.clone());
+                        self.status = format!("Saved {}", path.display());
+                    } else {
+                        self.status = format!("Exported {}", path.display());
+                    }
+                } else {
+                    if format == SaveFormat::Lyx {
+                        self.dirty = false;
+                    }
+                    self.status = format!("Downloaded {suggested}");
+                }
+            }
+            Err(e) => self.status = format!("Save failed: {e}"),
+        }
+    }
+
+    fn compile(&mut self, view: bool) {
+        let options_source = self.path.as_deref().and_then(Path::parent);
+        match self
+            .backend
+            .compile_pdf(&self.doc, options_source, self.engine)
+        {
+            Ok(result) => {
+                self.compile_log = Some(result.log.clone());
+                if result.success {
+                    if let Some(pdf) = result.pdf {
+                        let name = format!("{}.pdf", self.file_stem());
+                        self.pdf_name = name.clone();
+                        if let Some(path) = self.path.as_ref() {
+                            let pdf_path = path.with_extension("pdf");
+                            let _ = self.backend.save_path(SaveFormat::Pdf, &pdf_path, &pdf);
+                        }
+                        if view {
+                            self.backend.view_pdf(&pdf, &name);
+                        }
+                        self.pdf = Some(pdf);
+                        self.status = format!("{} compiled with {}.", name, result.engine.label());
+                    } else {
+                        self.show_log = true;
+                        self.status = "LaTeX finished without producing a PDF.".to_string();
+                    }
+                } else {
+                    self.show_log = true;
+                    self.status = "LaTeX compilation failed — see the messages pane.".to_string();
+                }
+            }
+            Err(e) => {
+                self.compile_log = Some(e.clone());
+                self.show_log = true;
+                self.status = e;
+            }
+        }
+    }
+
+    pub fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let mut actions = Vec::new();
+        let cmd = Modifiers::COMMAND;
+        let cmd_shift = Modifiers {
+            command: true,
+            shift: true,
+            ..Default::default()
+        };
+        let cmd_alt = Modifiers {
+            command: true,
+            alt: true,
+            ..Default::default()
+        };
+        let alt_shift = Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        ctx.input_mut(|i| {
+            if i.consume_key(cmd, Key::N) {
+                actions.push(Action::New);
+            }
+            if i.consume_key(cmd, Key::O) {
+                actions.push(Action::Open);
+            }
+            if i.consume_key(cmd, Key::S) {
+                actions.push(Action::Save);
+            }
+            if i.consume_key(cmd_shift, Key::S) {
+                actions.push(Action::SaveAs);
+            }
+            if i.consume_key(cmd, Key::R) {
+                actions.push(Action::Compile { view: true });
+            }
+            if i.consume_key(cmd_shift, Key::R) {
+                actions.push(Action::Compile { view: false });
+            }
+            if i.consume_key(cmd, Key::Q) {
+                actions.push(Action::Quit);
+            }
+            if i.consume_key(cmd, Key::F) {
+                actions.push(Action::ToggleFind);
+            }
+            if i.consume_key(cmd, Key::Z) {
+                actions.push(Action::Undo);
+            }
+            if i.consume_key(cmd, Key::Y) || i.consume_key(cmd_shift, Key::Z) {
+                actions.push(Action::Redo);
+            }
+            if i.consume_key(cmd, Key::E) {
+                actions.push(Action::ToggleFmt(FmtToggle::Emph));
+            }
+            if i.consume_key(cmd_alt, Key::B) {
+                actions.push(Action::ToggleFmt(FmtToggle::Bold));
+            }
+            if i.consume_key(cmd, Key::U) {
+                actions.push(Action::ToggleFmt(FmtToggle::Underline));
+            }
+            if i.consume_key(cmd_shift, Key::P) {
+                actions.push(Action::ToggleFmt(FmtToggle::Typewriter));
+            }
+            if i.consume_key(cmd_shift, Key::O) {
+                actions.push(Action::ToggleFmt(FmtToggle::Strikeout));
+            }
+            if i.consume_key(cmd, Key::M) {
+                actions.push(Action::OpenDialog(DialogKind::Formula { display: false }));
+            }
+            if i.consume_key(cmd_shift, Key::M) {
+                actions.push(Action::OpenDialog(DialogKind::Formula { display: true }));
+            }
+            if i.consume_key(cmd, Key::L) {
+                actions.push(Action::OpenDialog(DialogKind::TexCode));
+            }
+            if i.consume_key(Modifiers::NONE, Key::F2) {
+                actions.push(Action::Save);
+            }
+            if i.consume_key(alt_shift, Key::ArrowRight) {
+                actions.push(Action::Indent);
+            }
+            if i.consume_key(alt_shift, Key::ArrowLeft) {
+                actions.push(Action::Outdent);
+            }
+            if i.consume_key(alt, Key::ArrowUp) {
+                actions.push(Action::MoveUp);
+            }
+            if i.consume_key(alt, Key::ArrowDown) {
+                actions.push(Action::MoveDown);
+            }
+            if i.consume_key(cmd, Key::Equals) || i.consume_key(cmd, Key::Plus) {
+                actions.push(Action::ZoomIn);
+            }
+            if i.consume_key(cmd, Key::Minus) {
+                actions.push(Action::ZoomOut);
+            }
+            if i.consume_key(cmd, Key::Num0) {
+                actions.push(Action::ZoomReset);
+            }
+            if i.consume_key(cmd_alt, Key::O) {
+                actions.push(Action::ToggleOutline);
+            }
+            if i.consume_key(cmd_alt, Key::P) {
+                actions.push(Action::ToggleSource);
+            }
+            if i.consume_key(cmd_alt, Key::M) {
+                actions.push(Action::ToggleLog);
+            }
+            if i.consume_key(Modifiers::NONE, Key::F11) {
+                actions.push(Action::Fullscreen);
+            }
+            if self.dialog.is_some() || self.find_open {
+                if i.consume_key(Modifiers::NONE, Key::Escape) {
+                    if self.dialog.is_some() {
+                        actions.push(Action::CloseDialog);
+                    } else if self.find_open {
+                        actions.push(Action::ToggleFind);
+                    }
+                }
+            }
+        });
+        self.handle_actions(ctx, actions);
+    }
+
+    pub fn handle_actions(&mut self, ctx: &egui::Context, actions: Vec<Action>) {
+        for action in actions {
+            match action {
+                Action::New => {
+                    self.doc = Document::new();
+                    self.path = None;
+                    self.file_name = "Untitled.lyx".to_string();
+                    self.dirty = false;
+                    self.undo.clear();
+                    self.redo.clear();
+                    self.selected = Some(vec![0]);
+                    self.focus_prev = None;
+                    self.compile_log = None;
+                    self.pdf = None;
+                    self.inline_formula = None;
+                    self.focus_request = None;
+                    self.rebuild_cache();
+                    self.status = "New document created.".to_string();
+                }
+                Action::Open => {
+                    self.backend.request_open(ctx);
+                    self.status = "Choose a .lyx or .tex file…".to_string();
+                }
+                Action::OpenPath(path) => {
+                    if let Ok(bytes) = std::fs::read(&path) {
+                        let name = path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("document.lyx")
+                            .to_string();
+                        self.load_opened(OpenedFile {
+                            name,
+                            bytes,
+                            path: Some(path),
+                        });
+                    }
+                }
+                Action::OpenLoaded(file) => self.load_opened(file),
+                Action::Save => self.save_current(),
+                Action::SaveAs => self.save_as(SaveFormat::Lyx),
+                Action::ExportTex => self.save_as(SaveFormat::Tex),
+                Action::ExportZip => self.save_as(SaveFormat::Zip),
+                Action::Compile { view } => {
+                    if self.backend.is_web() {
+                        self.status = "PDF compilation is desktop-only. On the web, save the .lyx document or export .tex / .zip.".to_string();
+                    } else {
+                        self.compile(view);
+                    }
+                }
+                Action::Quit => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Action::Undo => self.undo_action(),
+                Action::Redo => self.redo_action(),
+                Action::ToggleFind => {
+                    self.find_open = !self.find_open;
+                    if self.find_open {
+                        self.dialog = None;
+                    }
+                }
+                Action::FindNext => self.find_next(),
+                Action::ReplaceAll => self.replace_all(),
+                Action::SetLayout(layout) => {
+                    if let Some(path) = self.selected.clone() {
+                        self.push_undo();
+                        if let Some(b) = self.block_mut(&path) {
+                            b.layout = layout.clone();
+                        }
+                        self.dirty = true;
+                        self.status = format!("Paragraph layout: {layout}");
+                    }
+                }
+                Action::InsertLayout(layout) => {
+                    let pos = self
+                        .selected
+                        .clone()
+                        .unwrap_or_else(|| vec![self.doc.blocks.len().saturating_sub(1)]);
+                    self.push_undo();
+                    let mut b = Block::new(layout.clone());
+                    b.runs.clear();
+                    insert_block_after(&mut self.doc.blocks, &pos, b);
+                    self.selected = Some(next_path(&pos, &self.doc.blocks));
+                    self.dirty = true;
+                    self.rebuild_cache();
+                    self.status = format!("Inserted {layout} paragraph");
+                }
+                Action::InsertParagraph => {
+                    let pos = self
+                        .selected
+                        .clone()
+                        .unwrap_or_else(|| vec![self.doc.blocks.len().saturating_sub(1)]);
+                    self.push_undo();
+                    insert_block_after(&mut self.doc.blocks, &pos, Block::new("Standard"));
+                    self.selected = Some(next_path(&pos, &self.doc.blocks));
+                    self.dirty = true;
+                    self.rebuild_cache();
+                    self.status = "New paragraph".to_string();
+                }
+                Action::DeleteParagraph => {
+                    if let Some(path) = self.selected.clone() {
+                        if self.doc.blocks.len() + count_nested(&self.doc.blocks) > 1 {
+                            self.push_undo();
+                            remove_block(&mut self.doc.blocks, &path);
+                            if self.doc.blocks.is_empty() {
+                                self.doc.blocks.push(Block::new("Standard"));
+                            }
+                            self.selected = Some(vec![0]);
+                            self.dirty = true;
+                            self.rebuild_cache();
+                            self.status = "Paragraph deleted".to_string();
+                        }
+                    }
+                }
+                Action::MoveUp => self.move_selected(-1),
+                Action::MoveDown => self.move_selected(1),
+                Action::Indent => self.indent_selected(),
+                Action::Outdent => self.outdent_selected(),
+                Action::ToggleFmt(kind) => self.toggle_format(kind),
+                Action::Align(align) => {
+                    if let Some(path) = self.selected.clone() {
+                        self.push_undo();
+                        if let Some(b) = self.block_mut(&path) {
+                            b.align = align;
+                            b.props.retain(|p| !p.trim_start().starts_with("\\align"));
+                            if let Some(v) = align.as_lyx() {
+                                b.props.push(format!("\\align {v}"));
+                            }
+                        }
+                        self.dirty = true;
+                    }
+                }
+                Action::OpenDialog(kind) => self.open_dialog(kind),
+                Action::CloseDialog => self.dialog = None,
+                Action::ConfirmDialog => self.confirm_dialog(),
+                Action::InsertCommand(cmd) => self.append_inline(Inline::Command(cmd)),
+                Action::InsertInline(inline) => self.append_inline(inline),
+                Action::InsertBlock(block) => {
+                    let pos = self
+                        .selected
+                        .clone()
+                        .unwrap_or_else(|| vec![self.doc.blocks.len().saturating_sub(1)]);
+                    self.push_undo();
+                    insert_block_after(&mut self.doc.blocks, &pos, block);
+                    self.selected = Some(next_path(&pos, &self.doc.blocks));
+                    self.dirty = true;
+                    self.rebuild_cache();
+                }
+                Action::InsertGraphic(g) => self.append_inline(Inline::Graphics(g)),
+                Action::InsertTable(t) => {
+                    let pos = self
+                        .selected
+                        .clone()
+                        .unwrap_or_else(|| vec![self.doc.blocks.len().saturating_sub(1)]);
+                    self.push_undo();
+                    let mut b = Block::new("Standard");
+                    b.runs.push(Inline::Tabular { table: t });
+                    crate::insert_block_after(&mut self.doc.blocks, &pos, b);
+                    self.selected = Some(crate::next_path(&pos, &self.doc.blocks));
+                    self.dirty = true;
+                    self.rebuild_cache();
+                    self.status = "Table inserted".to_string();
+                }
+                Action::InsertNote { kind, text } => {
+                    let mut b = Block::new("Plain Layout");
+                    if !text.is_empty() {
+                        b.set_plain_text(&text);
+                    }
+                    self.append_inline(Inline::Nested(NestedInset {
+                        kind,
+                        opts: vec!["status collapsed".to_string()],
+                        blocks: vec![b],
+                        raw_body: Vec::new(),
+                    }));
+                }
+                Action::InsertTexCode(code) => {
+                    let blocks: Vec<Block> = code
+                        .lines()
+                        .map(|line| {
+                            let mut b = Block::new("Plain Layout");
+                            b.set_plain_text(line);
+                            b
+                        })
+                        .collect();
+                    let blocks = if blocks.is_empty() {
+                        vec![Block::new("Plain Layout")]
+                    } else {
+                        blocks
+                    };
+                    self.append_inline(Inline::Nested(NestedInset {
+                        kind: "ERT".to_string(),
+                        opts: vec!["status collapsed".to_string()],
+                        blocks,
+                        raw_body: Vec::new(),
+                    }));
+                }
+                Action::InsertFormula { source, display } => {
+                    let source = if display {
+                        if source.trim_start().starts_with("\\[")
+                            || source.trim_start().starts_with("\\begin")
+                        {
+                            source
+                        } else {
+                            format!("\\[\n{}\n\\]", source.trim())
+                        }
+                    } else if source.trim_start().starts_with('$') || source.contains('$') {
+                        source
+                    } else {
+                        format!("${}$", source.trim())
+                    };
+                    if display {
+                        let mut b = Block::new("Standard");
+                        b.runs.push(Inline::Formula { source });
+                        let pos = self
+                            .selected
+                            .clone()
+                            .unwrap_or_else(|| vec![self.doc.blocks.len().saturating_sub(1)]);
+                        self.push_undo();
+                        insert_block_after(&mut self.doc.blocks, &pos, b);
+                        self.selected = Some(next_path(&pos, &self.doc.blocks));
+                        self.dirty = true;
+                        self.rebuild_cache();
+                    } else {
+                        self.append_inline(Inline::Formula { source });
+                    }
+                }
+                Action::ApplyDocumentSettings {
+                    textclass,
+                    language,
+                    papersize,
+                    fontsize,
+                    preamble,
+                    engine,
+                } => {
+                    self.push_undo();
+                    self.doc.header.set("textclass", &textclass);
+                    self.doc.header.set("language", &language);
+                    self.doc.header.set("papersize", &papersize);
+                    self.doc.header.set("paperfontsize", &fontsize);
+                    self.doc.header.set_preamble(&preamble);
+                    self.engine = engine;
+                    self.dirty = true;
+                    self.dialog = None;
+                    self.status = "Document settings updated".to_string();
+                }
+                Action::ToggleOutline => self.show_outline = !self.show_outline,
+                Action::ToggleSource => self.show_source = !self.show_source,
+                Action::ToggleLog => self.show_log = !self.show_log,
+                Action::ToggleDark => {
+                    self.dark = !self.dark;
+                    self.palette = Palette::for_mode(self.dark);
+                }
+                Action::ZoomIn => self.zoom = (self.zoom + 10.0).min(200.0),
+                Action::ZoomOut => self.zoom = (self.zoom - 10.0).max(50.0),
+                Action::ZoomReset => self.zoom = 100.0,
+                Action::Fullscreen => {
+                    let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+                }
+                Action::Status(msg) => self.status = msg,
+                Action::SetDirty => self.dirty = true,
+            }
+        }
+        self.refresh_title(ctx);
+    }
+
+    fn refresh_title(&mut self, ctx: &egui::Context) {
+        let mark = if self.dirty { "*" } else { "" };
+        let title = format!("{}{} - LaTeXCraft", self.file_name, mark);
+        if title != self.last_title {
+            self.last_title = title.clone();
+            self.backend.set_window_title(&title);
+            if !self.backend.is_web() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+            }
+        }
+    }
+
+    pub fn append_inline(&mut self, inline: Inline) {
+        let path = self.selected.clone().unwrap_or_else(|| vec![0]);
+        self.push_undo();
+        if self.block(&path).is_none() {
+            self.selected = Some(vec![0]);
+        }
+        let path = self.selected.clone().unwrap_or_else(|| vec![0]);
+        if let Some(b) = self.block_mut(&path) {
+            b.runs.push(inline);
+            let text = crate::editor::ui_text(b);
+            self.edit_buf.insert(path, text);
+        }
+        self.dirty = true;
+    }
+
+    fn move_selected(&mut self, delta: isize) {
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        let Some(&idx) = path.last() else { return };
+        let len = block_list_len(&self.doc.blocks, &path[..path.len() - 1]);
+        let target = idx as isize + delta;
+        if target < 0 || target as usize >= len {
+            return;
+        }
+        let target = target as usize;
+        self.push_undo();
+        let blocks = block_list_mut(&mut self.doc.blocks, &path[..path.len() - 1]);
+        if let Some(blocks) = blocks {
+            blocks.swap(idx, target);
+        }
+        let mut new_path = path.clone();
+        *new_path.last_mut().unwrap() = target;
+        self.selected = Some(new_path);
+        self.dirty = true;
+        self.rebuild_cache();
+        self.status = if delta < 0 {
+            "Paragraph moved up".to_string()
+        } else {
+            "Paragraph moved down".to_string()
+        };
+    }
+
+    fn indent_selected(&mut self) {
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        let Some(&idx) = path.last() else { return };
+        if idx == 0 {
+            self.status = "Nothing to indent under".to_string();
+            return;
+        }
+        self.push_undo();
+        let parent_path = path[..path.len() - 1].to_vec();
+        let Some(blocks) = block_list_mut(&mut self.doc.blocks, &parent_path) else {
+            return;
+        };
+        let b = blocks.remove(idx);
+        blocks[idx - 1].deeper.push(b);
+        let mut new_path = path.clone();
+        *new_path.last_mut().unwrap() = idx - 1;
+        new_path.push(
+            blocks
+                .get(idx - 1)
+                .map(|b| b.deeper.len().saturating_sub(1))
+                .unwrap_or(0),
+        );
+        self.selected = Some(new_path);
+        self.dirty = true;
+        self.rebuild_cache();
+        self.status = "Increased list depth".to_string();
+    }
+
+    fn outdent_selected(&mut self) {
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        if path.len() < 2 {
+            self.status = "Already at outermost depth".to_string();
+            return;
+        }
+        self.push_undo();
+        let parent_path = path[..path.len() - 1].to_vec();
+        let Some(&idx) = path.last() else { return };
+        let Some(grand_idx) = parent_path.last().copied() else {
+            return;
+        };
+        let grand_path = path[..path.len() - 2].to_vec();
+        let Some(parent_blocks) = block_list_mut(&mut self.doc.blocks, &parent_path) else {
+            return;
+        };
+        if idx >= parent_blocks.len() {
+            return;
+        }
+        let b = parent_blocks.remove(idx);
+        if let Some(grand) = block_list_mut(&mut self.doc.blocks, &grand_path) {
+            let insert_at = (grand_idx + 1).min(grand.len());
+            grand.insert(insert_at, b);
+            let mut new_path = grand_path.clone();
+            new_path.push(insert_at);
+            self.selected = Some(new_path);
+            self.dirty = true;
+            self.rebuild_cache();
+            self.status = "Decreased list depth".to_string();
+        }
+    }
+
+    fn find_next(&mut self) {
+        let hits = self.doc.find_all(&self.find_query);
+        if hits.is_empty() {
+            self.status = format!("No matches for '{}'", self.find_query);
+            return;
+        }
+        self.find_index = (self.find_index + 1) % hits.len();
+        let hit = &hits[self.find_index];
+        self.selected = Some(hit.path.clone());
+        self.scroll_to = Some(hit.path.clone());
+        self.status = format!("Match {} of {}", self.find_index + 1, hits.len());
+    }
+
+    fn replace_all(&mut self) {
+        if self.find_query.is_empty() {
+            return;
+        }
+        let q = self.find_query.clone();
+        let r = self.replace_query.clone();
+        self.push_undo();
+        fn walk(blocks: &mut [Block], q: &str, r: &str) -> usize {
+            let mut n = 0;
+            for b in blocks {
+                for inline in &mut b.runs {
+                    if let Inline::Text { text, .. } = inline {
+                        let replaced = replace_ci(text, q, r);
+                        if replaced != *text {
+                            n += replaced
+                                .matches(r)
+                                .count()
+                                .saturating_sub(text.matches(r).count());
+                            *text = replaced;
+                        }
+                    }
+                }
+                n += walk(&mut b.deeper, q, r);
+            }
+            n
+        }
+        walk(&mut self.doc.blocks, &q, &r);
+        self.dirty = true;
+        self.rebuild_cache();
+        self.status = "Replaced matches".to_string();
+    }
+}
+
+fn replace_ci(text: &str, needle: &str, replacement: &str) -> String {
+    let lower = text.to_lowercase();
+    let nlower = needle.to_lowercase();
+    if nlower.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut from = 0usize;
+    let mut matched = false;
+    while let Some(pos) = lower[from..].find(&nlower) {
+        let start = from + pos;
+        let end = start + nlower.len();
+        if text.is_char_boundary(start) && text.is_char_boundary(end) {
+            out.push_str(&text[from..start]);
+            out.push_str(replacement);
+            from = end;
+            matched = true;
+        } else {
+            break;
+        }
+    }
+    if !matched {
+        return text.to_string();
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+fn count_nested(blocks: &[Block]) -> usize {
+    blocks.iter().map(|b| 1 + count_nested(&b.deeper)).sum()
+}
+
+fn block_list_len(blocks: &[Block], parent: &[usize]) -> usize {
+    let mut cur = blocks;
+    for &i in parent {
+        let Some(b) = cur.get(i) else { return 0 };
+        cur = &b.deeper;
+    }
+    cur.len()
+}
+
+fn block_list_mut<'a>(blocks: &'a mut Vec<Block>, parent: &[usize]) -> Option<&'a mut Vec<Block>> {
+    let mut cur = blocks;
+    for &i in parent {
+        let b = cur.get_mut(i)?;
+        cur = &mut b.deeper;
+    }
+    Some(cur)
+}
+
+pub(crate) fn insert_block_after(blocks: &mut Vec<Block>, pos: &[usize], block: Block) {
+    if pos.is_empty() {
+        blocks.push(block);
+        return;
+    }
+    if pos.len() == 1 {
+        let idx = pos[0].min(blocks.len().saturating_sub(1));
+        blocks.insert((idx + 1).min(blocks.len()), block);
+        return;
+    }
+    let parent = &pos[..pos.len() - 1];
+    if let Some(list) = block_list_mut(blocks, parent) {
+        let idx = pos
+            .last()
+            .copied()
+            .unwrap_or(0)
+            .min(list.len().saturating_sub(1));
+        list.insert((idx + 1).min(list.len()), block);
+    } else {
+        blocks.push(block);
+    }
+}
+
+pub(crate) fn next_path(pos: &[usize], blocks: &[Block]) -> Vec<usize> {
+    if pos.is_empty() {
+        return vec![blocks.len().saturating_sub(1)];
+    }
+    if pos.len() == 1 {
+        return vec![(pos[0] + 1).min(blocks.len().saturating_sub(1))];
+    }
+    let mut p = pos.to_vec();
+    if let Some(last) = p.last_mut() {
+        *last += 1;
+    }
+    p
+}
+
+fn remove_block(blocks: &mut Vec<Block>, path: &[usize]) {
+    if path.len() == 1 {
+        if path[0] < blocks.len() {
+            blocks.remove(path[0]);
+        }
+        return;
+    }
+    if let Some(list) = block_list_mut(blocks, &path[..path.len() - 1]) {
+        let idx = path.last().copied().unwrap_or(0);
+        if idx < list.len() {
+            list.remove(idx);
+        }
+    }
+}
+
+impl eframe::App for LatexApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.fonts_installed {
+            math_render::install_fonts(ctx);
+            self.fonts_installed = true;
+        }
+        if !self.host_installed {
+            self.host.as_ref().clone().install(ctx);
+            self.host_installed = true;
+        }
+        if let Some(file) = self.backend.poll_open() {
+            self.load_opened(file);
+        }
+        self.handle_shortcuts(ctx);
+        self.refresh_title(ctx);
+        theme::apply(ctx, &self.palette);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let mut actions: Vec<Action> = Vec::new();
+        self.menu_bar(ui, &mut actions);
+        self.toolbar(ui, &mut actions);
+        self.tab_bar(ui, &mut actions);
+        if self.find_open {
+            self.find_bar(ui, &mut actions);
+        }
+        self.status_bar(ui, &mut actions);
+        if self.show_outline {
+            self.outline_panel(ui, &mut actions);
+        }
+        if self.show_source {
+            self.source_panel(ui, &mut actions);
+        }
+        if self.show_log {
+            self.log_panel(ui, &mut actions);
+        }
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(self.palette.canvas)
+                    .inner_margin(egui::Margin::same(0)),
+            )
+            .show(ui, |ui| {
+                self.editor(ui, &mut actions);
+            });
+        self.dialogs(&ctx, &mut actions);
+        self.handle_actions(&ctx, actions);
+    }
+}
+
+// =============================================================================================
+// Menu bar, toolbars, tabs, find bar, panels, status bar
+
+impl LatexApp {
+    fn menu_item(
+        ui: &mut egui::Ui,
+        actions: &mut Vec<Action>,
+        label: &str,
+        shortcut: &str,
+        action: Action,
+    ) -> bool {
+        let text = if shortcut.is_empty() {
+            label.to_string()
+        } else {
+            format!("{label}\t{shortcut}")
+        };
+        let clicked = ui.button(text).clicked();
+        if clicked {
+            actions.push(action);
+            ui.close();
+        }
+        clicked
+    }
+
+    fn menu_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::Panel::top("menu_bar")
+            .frame(
+                egui::Frame::new()
+                    .fill(self.palette.chrome)
+                    .inner_margin(egui::Margin::symmetric(6, 2)),
+            )
+            .show(ui, |ui| {
+                egui::MenuBar::new().ui(ui, |ui| {
+                    ui.menu_button("File", |ui| {
+                        Self::menu_item(ui, actions, "New", "Ctrl+N", Action::New);
+                        Self::menu_item(ui, actions, "Open…", "Ctrl+O", Action::Open);
+                        if !self.recent.is_empty() {
+                            ui.menu_button("Open Recent", |ui| {
+                                let recent = self.recent.clone();
+                                for path in recent {
+                                    let label = path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("?")
+                                        .to_string();
+                                    if ui
+                                        .button(label)
+                                        .on_hover_text(path.display().to_string())
+                                        .clicked()
+                                    {
+                                        actions.push(Action::OpenPath(path));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                        ui.separator();
+                        Self::menu_item(ui, actions, "Save", "Ctrl+S", Action::Save);
+                        Self::menu_item(ui, actions, "Save As…", "Ctrl+Shift+S", Action::SaveAs);
+                        ui.separator();
+                        Self::menu_item(ui, actions, "Export LaTeX (.tex)", "", Action::ExportTex);
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Export LaTeX project (.zip)",
+                            "",
+                            Action::ExportZip,
+                        );
+                        if self.backend.is_web() {
+                            ui.add_enabled(
+                                false,
+                                egui::Button::new("PDF export / compile (desktop only)"),
+                            );
+                        } else {
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Export PDF (compile)…",
+                                "Ctrl+Shift+R",
+                                Action::Compile { view: false },
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "View PDF (compile)…",
+                                "Ctrl+R",
+                                Action::Compile { view: true },
+                            );
+                        }
+                        ui.separator();
+                        Self::menu_item(ui, actions, "Quit", "Ctrl+Q", Action::Quit);
+                    });
+                    ui.menu_button("Edit", |ui| {
+                        Self::menu_item(ui, actions, "Undo", "Ctrl+Z", Action::Undo);
+                        Self::menu_item(ui, actions, "Redo", "Ctrl+Y", Action::Redo);
+                        ui.separator();
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Find & Replace…",
+                            "Ctrl+F",
+                            Action::ToggleFind,
+                        );
+                        Self::menu_item(ui, actions, "Move Paragraph Up", "Alt+Up", Action::MoveUp);
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Move Paragraph Down",
+                            "Alt+Down",
+                            Action::MoveDown,
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Increase List Depth",
+                            "Alt+Shift+Right",
+                            Action::Indent,
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Decrease List Depth",
+                            "Alt+Shift+Left",
+                            Action::Outdent,
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Delete Paragraph",
+                            "",
+                            Action::DeleteParagraph,
+                        );
+                        ui.separator();
+                        ui.menu_button("Paragraph Alignment", |ui| {
+                            Self::menu_item(ui, actions, "Left", "", Action::Align(Align::Left));
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Center",
+                                "",
+                                Action::Align(Align::Center),
+                            );
+                            Self::menu_item(ui, actions, "Right", "", Action::Align(Align::Right));
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Default",
+                                "",
+                                Action::Align(Align::Default),
+                            );
+                        });
+                        ui.menu_button("Text Properties", |ui| {
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Emphasis",
+                                "Ctrl+E",
+                                Action::ToggleFmt(FmtToggle::Emph),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Bold",
+                                "Ctrl+Alt+B",
+                                Action::ToggleFmt(FmtToggle::Bold),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Underline",
+                                "Ctrl+U",
+                                Action::ToggleFmt(FmtToggle::Underline),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Typewriter",
+                                "Ctrl+Shift+P",
+                                Action::ToggleFmt(FmtToggle::Typewriter),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Sans Serif",
+                                "",
+                                Action::ToggleFmt(FmtToggle::Sans),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Roman",
+                                "",
+                                Action::ToggleFmt(FmtToggle::Roman),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Noun / Small Caps",
+                                "",
+                                Action::ToggleFmt(FmtToggle::Noun),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Small Caps",
+                                "",
+                                Action::ToggleFmt(FmtToggle::SmallCaps),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Strikeout",
+                                "Ctrl+Shift+O",
+                                Action::ToggleFmt(FmtToggle::Strikeout),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Reset Properties",
+                                "",
+                                Action::ToggleFmt(FmtToggle::Reset),
+                            );
+                        });
+                    });
+                    ui.menu_button("View", |ui| {
+                        let outline_label = if self.show_outline {
+                            "✓ Outline Pane"
+                        } else {
+                            "Outline Pane"
+                        };
+                        if ui.button(format!("{outline_label}\tCtrl+Alt+O")).clicked() {
+                            actions.push(Action::ToggleOutline);
+                            ui.close();
+                        }
+                        let source_label = if self.show_source {
+                            "✓ Code Preview Pane"
+                        } else {
+                            "Code Preview Pane"
+                        };
+                        if ui.button(format!("{source_label}\tCtrl+Alt+P")).clicked() {
+                            actions.push(Action::ToggleSource);
+                            ui.close();
+                        }
+                        let log_label = if self.show_log {
+                            "✓ Messages Pane"
+                        } else {
+                            "Messages Pane"
+                        };
+                        if ui.button(format!("{log_label}\tCtrl+Alt+M")).clicked() {
+                            actions.push(Action::ToggleLog);
+                            ui.close();
+                        }
+                        ui.separator();
+                        let theme_label = if self.dark {
+                            "Use Light Theme"
+                        } else {
+                            "Use Dark Theme"
+                        };
+                        if ui.button(theme_label).clicked() {
+                            actions.push(Action::ToggleDark);
+                            ui.close();
+                        }
+                        Self::menu_item(ui, actions, "Fullscreen", "F11", Action::Fullscreen);
+                        Self::menu_item(ui, actions, "Zoom In", "Ctrl++", Action::ZoomIn);
+                        Self::menu_item(ui, actions, "Zoom Out", "Ctrl+-", Action::ZoomOut);
+                        Self::menu_item(ui, actions, "Reset Zoom", "Ctrl+0", Action::ZoomReset);
+                    });
+                    ui.menu_button("Insert", |ui| {
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Math (inline)",
+                            "Ctrl+M",
+                            Action::OpenDialog(DialogKind::Formula { display: false }),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Math (display)",
+                            "Ctrl+Shift+M",
+                            Action::OpenDialog(DialogKind::Formula { display: true }),
+                        );
+                        ui.separator();
+                        ui.menu_button("Formatting", |ui| {
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Emphasis",
+                                "Ctrl+E",
+                                Action::ToggleFmt(FmtToggle::Emph),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Bold",
+                                "Ctrl+Alt+B",
+                                Action::ToggleFmt(FmtToggle::Bold),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Underline",
+                                "Ctrl+U",
+                                Action::ToggleFmt(FmtToggle::Underline),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Typewriter",
+                                "Ctrl+Shift+P",
+                                Action::ToggleFmt(FmtToggle::Typewriter),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Noun",
+                                "",
+                                Action::ToggleFmt(FmtToggle::Noun),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Small Caps",
+                                "",
+                                Action::ToggleFmt(FmtToggle::SmallCaps),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Strikeout",
+                                "Ctrl+Shift+O",
+                                Action::ToggleFmt(FmtToggle::Strikeout),
+                            );
+                        });
+                        ui.menu_button("Special Character", |ui| {
+                            for (label, name) in [
+                                ("LyX Logo", "LyX"),
+                                ("TeX Logo", "TeX"),
+                                ("LaTeX Logo", "LaTeX"),
+                                ("LaTeX2e Logo", "LaTeX2e"),
+                                ("Ellipsis", "ldots"),
+                                ("End of Sentence", "endofsentence"),
+                                ("Non-Breaking Hyphen", "nobreakdash"),
+                                ("Breakable Slash", "breakableslash"),
+                                ("Menu Separator", "menuseparator"),
+                                ("Soft Hyphen", "softhyphen"),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    actions.push(Action::InsertInline(Inline::SpecialChar {
+                                        name: name.to_string(),
+                                        fmt: CharFmt::default(),
+                                    }));
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.menu_button("Field", |ui| {
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Label…",
+                                "",
+                                Action::OpenDialog(DialogKind::Label),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Cross-Reference…",
+                                "",
+                                Action::OpenDialog(DialogKind::Reference),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Citation…",
+                                "",
+                                Action::OpenDialog(DialogKind::Citation),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Table of Contents",
+                                "",
+                                Action::InsertCommand(CommandInset {
+                                    kind: "toc".into(),
+                                    props: vec![("LatexCommand".into(), "tableofcontents".into())],
+                                }),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Include File…",
+                                "",
+                                Action::OpenDialog(DialogKind::Include),
+                            );
+                        });
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Table…",
+                            "",
+                            Action::OpenDialog(DialogKind::Table),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Graphics…",
+                            "",
+                            Action::OpenDialog(DialogKind::Graphics),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "URL…",
+                            "",
+                            Action::OpenDialog(DialogKind::Url),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Hyperlink…",
+                            "",
+                            Action::OpenDialog(DialogKind::Link),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Footnote…",
+                            "",
+                            Action::OpenDialog(DialogKind::Note {
+                                kind: "Foot".into(),
+                            }),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Marginal Note…",
+                            "",
+                            Action::OpenDialog(DialogKind::Note {
+                                kind: "Marginal".into(),
+                            }),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "LyX Note…",
+                            "",
+                            Action::OpenDialog(DialogKind::Note {
+                                kind: "Note Note".into(),
+                            }),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "TeX Code…",
+                            "Ctrl+L",
+                            Action::OpenDialog(DialogKind::TexCode),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Newline",
+                            "Ctrl+Return",
+                            Action::InsertInline(Inline::Newline {
+                                kind: "newline".into(),
+                            }),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Protected Space",
+                            "Ctrl+Space",
+                            Action::InsertInline(Inline::Space {
+                                kind: "~".into(),
+                                length: None,
+                                fmt: CharFmt::default(),
+                            }),
+                        );
+                        ui.separator();
+                        ui.menu_button("List / Paragraph Layout", |ui| {
+                            for layout in latexcraft_core::LAYOUTS {
+                                let label = latexcraft_core::layout_menu_label(layout);
+                                if ui.button(label).clicked() {
+                                    actions.push(Action::InsertLayout(layout.to_string()));
+                                    ui.close();
+                                }
+                            }
+                        });
+                        Self::menu_item(ui, actions, "New Paragraph", "", Action::InsertParagraph);
+                    });
+                    ui.menu_button("Navigate", |ui| {
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Find & Replace…",
+                            "Ctrl+F",
+                            Action::ToggleFind,
+                        );
+                        if !self.recent.is_empty() {
+                            ui.separator();
+                            let recent = self.recent.clone();
+                            for path in recent {
+                                let label = path
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("?")
+                                    .to_string();
+                                if ui.button(label).clicked() {
+                                    actions.push(Action::OpenPath(path));
+                                    ui.close();
+                                }
+                            }
+                        }
+                    });
+                    ui.menu_button("Document", |ui| {
+                        if self.backend.is_web() {
+                            ui.add_enabled(
+                                false,
+                                egui::Button::new("View / Update PDF (desktop only)"),
+                            );
+                        } else {
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "View (compile to PDF)",
+                                "Ctrl+R",
+                                Action::Compile { view: true },
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Update (compile to PDF)",
+                                "Ctrl+Shift+R",
+                                Action::Compile { view: false },
+                            );
+                        }
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "LaTeX Log / Messages",
+                            "Ctrl+Alt+M",
+                            Action::ToggleLog,
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Settings…",
+                            "",
+                            Action::OpenDialog(DialogKind::DocumentSettings),
+                        );
+                    });
+                    ui.menu_button("Tools", |ui| {
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Statistics…",
+                            "",
+                            Action::OpenDialog(DialogKind::Statistics),
+                        );
+                        ui.separator();
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Keyboard Shortcuts…",
+                            "",
+                            Action::OpenDialog(DialogKind::Shortcuts),
+                        );
+                    });
+                    ui.menu_button("Help", |ui| {
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "About LaTeXCraft",
+                            "",
+                            Action::OpenDialog(DialogKind::About),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "LyX-compatible Shortcuts",
+                            "",
+                            Action::OpenDialog(DialogKind::Shortcuts),
+                        );
+                    });
+                });
+            });
+    }
+
+    fn icon_tool(
+        ui: &mut egui::Ui,
+        actions: &mut Vec<Action>,
+        palette: &theme::Palette,
+        icon: icons::Icon,
+        label: &str,
+        tip: &str,
+        action: Action,
+        active: bool,
+        enabled: bool,
+    ) {
+        if icons::icon_button(ui, icon, label, tip, active, enabled, palette) {
+            actions.push(action);
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let palette = self.palette.clone();
+        let align = self
+            .selected_block()
+            .map(|b| b.align)
+            .unwrap_or(Align::Default);
+        egui::Panel::top("toolbar")
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.panel)
+                    .inner_margin(egui::Margin::symmetric(6, 2)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(2.0, 1.0);
+                    let current = self
+                        .selected_block()
+                        .map(|b| b.layout.clone())
+                        .unwrap_or_else(|| "Standard".into());
+                    egui::ComboBox::from_id_salt("layout_combo")
+                        .selected_text(latexcraft_core::layout_menu_label(&current))
+                        .width(196.0)
+                        .show_ui(ui, |ui| {
+                            for layout in latexcraft_core::LAYOUTS {
+                                let label = latexcraft_core::layout_menu_label(layout);
+                                if ui.selectable_label(current == *layout, label).clicked() {
+                                    actions.push(Action::SetLayout(layout.to_string()));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text("Paragraph environment (layout)");
+                    ui.separator();
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::New,
+                        "New",
+                        "New document (Ctrl+N)",
+                        Action::New,
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Open,
+                        "Open",
+                        "Open document (Ctrl+O)",
+                        Action::Open,
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Save,
+                        "Save",
+                        "Save document (Ctrl+S)",
+                        Action::Save,
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Pdf,
+                        "View PDF",
+                        if self.backend.is_web() {
+                            "PDF compilation is desktop-only"
+                        } else {
+                            "Compile and view PDF (Ctrl+R)"
+                        },
+                        Action::Compile { view: true },
+                        false,
+                        !self.backend.is_web(),
+                    );
+                    ui.separator();
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Undo,
+                        "Undo",
+                        "Undo (Ctrl+Z)",
+                        Action::Undo,
+                        false,
+                        !self.undo.is_empty(),
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Redo,
+                        "Redo",
+                        "Redo (Ctrl+Y)",
+                        Action::Redo,
+                        false,
+                        !self.redo.is_empty(),
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Find,
+                        "Find",
+                        "Find and replace (Ctrl+F)",
+                        Action::ToggleFind,
+                        self.find_open,
+                        true,
+                    );
+                    ui.separator();
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Emph,
+                        "Emphasis",
+                        "Toggle emphasis (Ctrl+E)",
+                        Action::ToggleFmt(FmtToggle::Emph),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Bold,
+                        "Bold",
+                        "Toggle bold (Ctrl+Alt+B)",
+                        Action::ToggleFmt(FmtToggle::Bold),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Noun,
+                        "Noun",
+                        "Toggle noun / small caps",
+                        Action::ToggleFmt(FmtToggle::Noun),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Code,
+                        "Typewriter",
+                        "Typewriter (Ctrl+Shift+P)",
+                        Action::ToggleFmt(FmtToggle::Typewriter),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Underline,
+                        "Underline",
+                        "Underline (Ctrl+U)",
+                        Action::ToggleFmt(FmtToggle::Underline),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Strike,
+                        "Strikeout",
+                        "Strikeout (Ctrl+Shift+O)",
+                        Action::ToggleFmt(FmtToggle::Strikeout),
+                        false,
+                        true,
+                    );
+                    ui.separator();
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Math,
+                        "Math",
+                        "Insert inline math (Ctrl+M)",
+                        Action::OpenDialog(DialogKind::Formula { display: false }),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::DisplayMath,
+                        "Display math",
+                        "Insert display math (Ctrl+Shift+M)",
+                        Action::OpenDialog(DialogKind::Formula { display: true }),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Table,
+                        "Table",
+                        "Insert table",
+                        Action::OpenDialog(DialogKind::Table),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Graphics,
+                        "Graphics",
+                        "Insert graphics",
+                        Action::OpenDialog(DialogKind::Graphics),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Link,
+                        "Hyperlink",
+                        "Insert hyperlink",
+                        Action::OpenDialog(DialogKind::Link),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Footnote,
+                        "Footnote",
+                        "Insert footnote",
+                        Action::OpenDialog(DialogKind::Note {
+                            kind: "Foot".into(),
+                        }),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Tex,
+                        "TeX code",
+                        "Insert TeX code (Ctrl+L)",
+                        Action::OpenDialog(DialogKind::TexCode),
+                        false,
+                        true,
+                    );
+                    ui.separator();
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Outline,
+                        "Outline",
+                        "Toggle outline pane (Ctrl+Alt+O)",
+                        Action::ToggleOutline,
+                        self.show_outline,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Source,
+                        "LaTeX source",
+                        "Toggle LaTeX code preview (Ctrl+Alt+P)",
+                        Action::ToggleSource,
+                        self.show_source,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Messages,
+                        "Messages",
+                        "Toggle messages / LaTeX log (Ctrl+Alt+M)",
+                        Action::ToggleLog,
+                        self.show_log,
+                        true,
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(2.0, 1.0);
+                    // Second toolbar row, like LyX's Extra toolbar.
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Bullets,
+                        "Itemize",
+                        "Set itemized list layout",
+                        Action::SetLayout("Itemize".into()),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Numbers,
+                        "Enumerate",
+                        "Set numbered list layout",
+                        Action::SetLayout("Enumerate".into()),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Section,
+                        "Section",
+                        "Set Section layout",
+                        Action::SetLayout("Section".into()),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Subsection,
+                        "Subsection",
+                        "Set Subsection layout",
+                        Action::SetLayout("Subsection".into()),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Paragraph,
+                        "Paragraph",
+                        "Set Paragraph layout",
+                        Action::SetLayout("Paragraph".into()),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Quote,
+                        "Quote",
+                        "Set Quote layout",
+                        Action::SetLayout("Quote".into()),
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::NewParagraph,
+                        "New paragraph",
+                        "Insert a new Standard paragraph",
+                        Action::InsertParagraph,
+                        false,
+                        true,
+                    );
+                    ui.separator();
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::AlignLeft,
+                        "Align left",
+                        "Align paragraph left",
+                        Action::Align(Align::Left),
+                        align == Align::Left,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::AlignCenter,
+                        "Align center",
+                        "Align paragraph center",
+                        Action::Align(Align::Center),
+                        align == Align::Center,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::AlignRight,
+                        "Align right",
+                        "Align paragraph right",
+                        Action::Align(Align::Right),
+                        align == Align::Right,
+                        true,
+                    );
+                    ui.separator();
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Indent,
+                        "Increase depth",
+                        "Increase list depth (Alt+Shift+Right)",
+                        Action::Indent,
+                        false,
+                        true,
+                    );
+                    Self::icon_tool(
+                        ui,
+                        actions,
+                        &palette,
+                        icons::Icon::Outdent,
+                        "Decrease depth",
+                        "Decrease list depth (Alt+Shift+Left)",
+                        Action::Outdent,
+                        false,
+                        true,
+                    );
+                });
+            });
+    }
+
+    fn tab_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::Panel::top("tabs")
+            .frame(
+                egui::Frame::new()
+                    .fill(self.palette.panel)
+                    .inner_margin(egui::Margin::symmetric(6, 2)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let mark = if self.dirty { " •" } else { "" };
+                    let text = format!("{}{}", self.file_name, mark);
+                    let frame = egui::Frame::new()
+                        .fill(self.palette.page)
+                        .stroke(egui::Stroke::new(1.0, self.palette.border))
+                        .inner_margin(egui::Margin::symmetric(12, 3));
+                    frame.show(ui, |ui| {
+                        ui.label(RichText::new(text).size(12.5));
+                    });
+                    if ui.small_button("+").on_hover_text("New document").clicked() {
+                        actions.push(Action::New);
+                    }
+                });
+            });
+    }
+
+    fn find_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::Panel::top("find_bar")
+            .frame(
+                egui::Frame::new()
+                    .fill(self.palette.panel)
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Find:");
+                    ui.add(egui::TextEdit::singleline(&mut self.find_query).desired_width(200.0));
+                    if ui.button("Find Next").clicked() {
+                        actions.push(Action::FindNext);
+                    }
+                    ui.separator();
+                    ui.label("Replace:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.replace_query).desired_width(200.0),
+                    );
+                    if ui.button("Replace All").clicked() {
+                        actions.push(Action::ReplaceAll);
+                    }
+                    if ui.button("Close").clicked() {
+                        actions.push(Action::ToggleFind);
+                    }
+                });
+            });
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui, _actions: &mut Vec<Action>) {
+        egui::Panel::bottom("status_bar")
+            .frame(
+                egui::Frame::new()
+                    .fill(self.palette.panel)
+                    .inner_margin(egui::Margin::symmetric(8, 3)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&self.status)
+                            .size(11.5)
+                            .color(self.palette.muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let old_zoom = self.zoom;
+                        ui.add(
+                            egui::Slider::new(&mut self.zoom, 50.0..=200.0)
+                                .suffix("%")
+                                .show_value(true),
+                        );
+                        if (self.zoom - old_zoom).abs() > 0.01 {
+                            // direct zoom updates are fine
+                        }
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!(
+                                "{} words, {} characters",
+                                self.doc.word_count(),
+                                self.doc.char_count()
+                            ))
+                            .size(11.0),
+                        );
+                        if self.backend.is_web() {
+                            ui.separator();
+                            ui.label(
+                                RichText::new("Web: save .lyx / export .tex or .zip")
+                                    .size(11.0)
+                                    .color(self.palette.accent),
+                            );
+                        }
+                    });
+                });
+            });
+    }
+
+    fn outline_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::Panel::left("outline_panel")
+            .resizable(true)
+            .default_size(240.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(self.palette.panel)
+                    .inner_margin(egui::Margin::same(8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Outline").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("×").clicked() {
+                            actions.push(Action::ToggleOutline);
+                        }
+                    });
+                });
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let entries = self.doc.outline();
+                    if entries.is_empty() {
+                        ui.label(
+                            RichText::new("No section headings in this document.")
+                                .color(self.palette.faint),
+                        );
+                    }
+                    for entry in entries {
+                        let indent = (entry.depth.saturating_sub(1) as f32) * 12.0;
+                        ui.horizontal(|ui| {
+                            ui.add_space(indent);
+                            let selected = self.selected.as_ref() == Some(&entry.path);
+                            if ui.selectable_label(selected, &entry.title).clicked() {
+                                self.selected = Some(entry.path.clone());
+                                self.scroll_to = Some(entry.path);
+                                self.status = format!("Jumped to {}", entry.title);
+                            }
+                        });
+                    }
+                });
+            });
+    }
+
+    fn source_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::Panel::right("source_panel")
+            .resizable(true)
+            .default_size(420.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(self.palette.panel)
+                    .inner_margin(egui::Margin::same(8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("LaTeX Code Preview").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("×").clicked() {
+                            actions.push(Action::ToggleSource);
+                        }
+                    });
+                });
+                ui.separator();
+                let tex = latexcraft_core::export_latex(&self.doc);
+                let mut tex_text = tex.as_str();
+                egui::ScrollArea::both().show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut tex_text)
+                            .font(FontId::monospace(11.5))
+                            .desired_width(f32::INFINITY)
+                            .interactive(false),
+                    );
+                });
+            });
+    }
+
+    fn log_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::Panel::bottom("log_panel")
+            .resizable(true)
+            .default_size(180.0)
+            .frame(egui::Frame::new().fill(self.palette.panel).inner_margin(egui::Margin::same(8)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Messages / LaTeX Log").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("×").clicked() {
+                            actions.push(Action::ToggleLog);
+                        }
+                    });
+                });
+                ui.separator();
+                let text = self.compile_log.clone().unwrap_or_else(|| {
+                    if self.backend.is_web() {
+                        "PDF compilation is desktop-only. On the web use File ▸ Export LaTeX (.tex) or Export LaTeX project (.zip), or Save the .lyx document.".to_string()
+                    } else {
+                        "No messages yet. Use Document ▸ View or Update to compile with the system LaTeX.".to_string()
+                    }
+                });
+                let mut msg_text = text.as_str();
+                egui::ScrollArea::both().show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut msg_text)
+                            .font(FontId::monospace(11.0))
+                            .desired_width(f32::INFINITY)
+                            .interactive(false),
+                    );
+                });
+            });
+    }
+}

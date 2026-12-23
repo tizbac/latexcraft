@@ -1,0 +1,29 @@
+[package]
+name = "latexcraft"
+description = "LaTeXCraft: a LyX-style document processor built with the StoryTold craft libraries"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "latexcraft"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+latexcraft-core = { workspace = true }
+latexcraft-ui = { workspace = true }
+craft-theme = { workspace = true }
+craft-host = { workspace = true }
+craft-settings = { workspace = true }
+craft-platform = { workspace = true, features = ["appearance"], default-features = false }
+egui = { workspace = true, features = ["default_fonts"] }
+eframe = { workspace = true }
+log = "0.4"
+web-time = { workspace = true }
+rfd = { workspace = true }
+

@@ -1,0 +1,20 @@
+[package]
+name = "latexcraft-core"
+description = "LyX document format reader/writer, LaTeX exporter and system LaTeX compiler for LaTeXCraft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-flow = { workspace = true }
+craft-latex = { workspace = true }
+craft-math = { workspace = true }
+craft-wordmodel = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+zip = { workspace = true }

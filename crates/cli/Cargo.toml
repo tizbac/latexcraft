@@ -1,0 +1,20 @@
+[package]
+name = "latexcraft-cli"
+description = "Command-line converter and compiler for LaTeXCraft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "latexcraft-cli"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+latexcraft-core = { workspace = true }
+clap = { workspace = true }
+serde_json = { workspace = true }

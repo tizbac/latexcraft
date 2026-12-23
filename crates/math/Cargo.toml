@@ -1,0 +1,17 @@
+[package]
+name = "latexcraft-math"
+description = "LaTeX equation layout for LaTeXCraft (RaTeX glyph, rule and path output)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ratex-parser = { workspace = true }
+ratex-layout = { workspace = true }
+ratex-types = { workspace = true }
+ratex-font = { workspace = true }
