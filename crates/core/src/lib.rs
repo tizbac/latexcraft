@@ -8,6 +8,7 @@ pub mod model;
 
 pub use compile::{
     CompileError, CompileOptions, CompileResult, Engine, compile_document, export_zip,
+    export_zip_with_assets, referenced_files,
 };
 pub use latex::{export as export_latex, import_tex};
 pub use lyx::{LyxError, parse as parse_lyx, write as write_lyx};

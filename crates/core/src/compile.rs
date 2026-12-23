@@ -222,15 +222,22 @@ fn now_nanos() -> u128 {
         .unwrap_or(0)
 }
 
-/// Export a `.zip` bundle with the exported `.tex`, the `.lyx` source document, and any
-/// graphics or bibliography files the document references.
-pub fn export_zip(
+/// Files referenced by the document (graphics, bibliography, includes/inputs) in first-use
+/// order. Hosts that do not share the desktop filesystem use this list to prefetch them.
+pub fn referenced_files(doc: &Document) -> Vec<String> {
+    let mut assets = Vec::new();
+    collect_assets(doc, &mut assets);
+    assets
+}
+
+/// Export a `.zip` bundle, resolving referenced files through a host callback. Web builds use
+/// this with their loaded asset callback instead of a filesystem directory.
+pub fn export_zip_with_assets(
     doc: &Document,
     name: &str,
-    source_dir: Option<&std::path::Path>,
+    read_asset: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
-    let mut assets: Vec<String> = Vec::new();
-    collect_assets(doc, &mut assets);
+    let assets = referenced_files(doc);
     let tex = crate::latex::export(doc);
     let lyx = crate::lyx::write(doc);
     // Keep project entries inside the archive (no `..` components) and rewrite references.
@@ -241,7 +248,7 @@ pub fn export_zip(
         if clean.is_empty() || cleaned.iter().any(|(_, c, _)| c == &clean) {
             continue;
         }
-        let bytes = source_dir.and_then(|dir| std::fs::read(dir.join(asset)).ok());
+        let bytes = read_asset(asset);
         tex = tex.replace(asset, &clean);
         cleaned.push((asset.clone(), clean, bytes));
     }
@@ -270,6 +277,18 @@ pub fn export_zip(
         zip.finish().map_err(|e| e.to_string())?;
     }
     Ok(cursor.into_inner())
+}
+
+/// Export a `.zip` bundle with the exported `.tex`, the `.lyx` source document, and any
+/// graphics or bibliography files the document references, read from `source_dir` (desktop).
+pub fn export_zip(
+    doc: &Document,
+    name: &str,
+    source_dir: Option<&std::path::Path>,
+) -> Result<Vec<u8>, String> {
+    export_zip_with_assets(doc, name, &|asset| {
+        source_dir.and_then(|dir| std::fs::read(dir.join(asset)).ok())
+    })
 }
 
 fn sanitize_zip_path(path: &str) -> String {

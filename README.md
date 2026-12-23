@@ -78,6 +78,7 @@ Web behavior (as requested):
 - **Save** downloads the current document as `.lyx`.
 - **Export LaTeX (.tex)** downloads a standalone `.tex` file.
 - **Export LaTeX project (.zip)** downloads a zip with the `.tex`, the `.lyx`, and any referenced assets.
+- **Hosted in linchange** (`?host=parent`): Open, Save and Save As use linchange's Craft host bridge against the document in Files. linchange sends a short-lived read-only WebDAV capability scoped to the document's folder; LaTeXCraft fetches referenced graphics, bibliography and include/input files with it so the `.zip` project export includes them. Outside linchange the browser build cannot read sibling files.
 - PDF compilation is disabled with a clear message; it is available in the desktop app using the system LaTeX.
 
 ## Features

@@ -23,16 +23,18 @@ latexcraft-core = { path = "crates/core" }
 latexcraft-math = { path = "crates/math" }
 latexcraft-ui = { path = "crates/ui" }
 
-# StoryTold craft libraries from the checked-out storytold/craft-libs workspace.
-craft-flow = { path = "/tmp/opencode/craft-libs/crates/flow" }
-craft-latex = { path = "/tmp/opencode/craft-libs/crates/latex" }
-craft-math = { path = "/tmp/opencode/craft-libs/crates/math" }
-craft-wordmodel = { path = "/tmp/opencode/craft-libs/crates/wordmodel" }
-craft-theme = { path = "/tmp/opencode/craft-libs/crates/theme" }
-craft-host = { path = "/tmp/opencode/craft-libs/crates/host" }
-craft-settings = { path = "/tmp/opencode/craft-libs/crates/settings" }
-craft-platform = { path = "/tmp/opencode/craft-libs/crates/platform" }
-craft-dialogs = { path = "/tmp/opencode/craft-libs/crates/dialogs" }
+# StoryTold craft libraries, all pinned to one immutable revision for
+# reproducible builds (including linchange's craft host bridge).
+craft-flow = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
+craft-latex = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
+craft-math = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
+craft-wordmodel = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
+craft-theme = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
+craft-host = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
+craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
+craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -80,4 +82,4 @@ egui_glow = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd8
 egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 eframe = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 winit = { git = "https://github.com/storytold/winit.git", rev = "60d49bec0ab21a0f085dd0f89587771d42fdeda4" }
-skrifa = { path = "/tmp/opencode/craft-libs/vendor/skrifa" }
+skrifa = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }

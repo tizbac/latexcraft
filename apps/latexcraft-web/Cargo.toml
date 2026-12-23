@@ -27,6 +27,7 @@ log = "0.4"
 web-time = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+craft-web-host = { workspace = true }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
@@ -34,5 +35,6 @@ web-sys = { version = "0.3", features = [
     "Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement",
     "HtmlInputElement", "Blob", "BlobPropertyBag", "Url", "Location",
     "Event", "EventTarget", "File", "FileList", "FileReader", "DataTransfer",
-    "HtmlAnchorElement", "CssStyleDeclaration",
+    "HtmlAnchorElement", "CssStyleDeclaration", "MessageEvent", "Headers",
+    "RequestInit", "RequestMode", "Response",
 ] }

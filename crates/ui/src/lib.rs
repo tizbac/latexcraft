@@ -77,6 +77,18 @@ pub trait Platform {
     /// Pair the app's name with its window.
     fn set_window_title(&mut self, title: &str);
     fn is_web(&self) -> bool;
+    /// Whether the hosting page asked for a save since the last frame.
+    fn take_save_request(&mut self) -> bool {
+        false
+    }
+    /// Tell the hosting page whether the document has unsaved changes.
+    fn set_unsaved(&mut self, _unsaved: bool) {}
+    /// Ask the platform to fetch files referenced by the document (web: WebDAV).
+    fn prefetch_assets(&mut self, _paths: &[String]) {}
+    /// Return prefetched bytes for a referenced file, when available.
+    fn read_asset(&self, _path: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Which dialog is currently open.
@@ -463,11 +475,18 @@ impl LatexApp {
             SaveFormat::Tex => Ok(latexcraft_core::export_latex(&self.doc).into_bytes()),
             SaveFormat::Zip => {
                 let stem = self.file_stem();
-                latexcraft_core::export_zip(
-                    &self.doc,
-                    &stem,
-                    self.path.as_deref().and_then(Path::parent),
-                )
+                if self.backend.is_web() {
+                    let backend = &self.backend;
+                    latexcraft_core::export_zip_with_assets(&self.doc, &stem, &|path| {
+                        backend.read_asset(path)
+                    })
+                } else {
+                    latexcraft_core::export_zip(
+                        &self.doc,
+                        &stem,
+                        self.path.as_deref().and_then(Path::parent),
+                    )
+                }
             }
             SaveFormat::Pdf => self
                 .pdf
@@ -993,6 +1012,7 @@ impl LatexApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
             }
         }
+        self.backend.set_unsaved(self.dirty);
     }
 
     pub fn append_inline(&mut self, inline: Inline) {
@@ -1263,6 +1283,11 @@ impl eframe::App for LatexApp {
         if let Some(file) = self.backend.poll_open() {
             self.load_opened(file);
         }
+        if self.backend.take_save_request() {
+            self.save_current();
+        }
+        self.backend
+            .prefetch_assets(&latexcraft_core::referenced_files(&self.doc));
         self.handle_shortcuts(ctx);
         self.refresh_title(ctx);
         theme::apply(ctx, &self.palette);
