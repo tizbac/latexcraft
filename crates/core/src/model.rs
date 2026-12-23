@@ -120,6 +120,87 @@ impl Document {
         out
     }
 
+    /// Find occurrences with case and whole-word options.
+    pub fn find_all_options(
+        &self,
+        needle: &str,
+        case_sensitive: bool,
+        whole_word: bool,
+    ) -> Vec<FindHit> {
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        fn walk(
+            blocks: &[Block],
+            prefix: &mut Vec<usize>,
+            needle: &str,
+            case_sensitive: bool,
+            whole_word: bool,
+            out: &mut Vec<FindHit>,
+        ) {
+            for (i, b) in blocks.iter().enumerate() {
+                prefix.push(i);
+                let text = b.plain_text();
+                let hay = if case_sensitive {
+                    text.clone()
+                } else {
+                    text.to_lowercase()
+                };
+                let n = if case_sensitive {
+                    needle.to_string()
+                } else {
+                    needle.to_lowercase()
+                };
+                let mut from = 0usize;
+                while let Some(pos) = hay[from..].find(&n) {
+                    let start = from + pos;
+                    let end = start + n.len();
+                    let boundary_ok = if whole_word {
+                        let before = text[..start.min(text.len())]
+                            .chars()
+                            .next_back()
+                            .map(|c| !c.is_alphanumeric() && c != '_')
+                            .unwrap_or(true);
+                        let after = text[end.min(text.len())..]
+                            .chars()
+                            .next()
+                            .map(|c| !c.is_alphanumeric() && c != '_')
+                            .unwrap_or(true);
+                        before && after
+                    } else {
+                        true
+                    };
+                    if boundary_ok && text.is_char_boundary(start) && text.is_char_boundary(end) {
+                        out.push(FindHit {
+                            path: prefix.clone(),
+                            start,
+                            end,
+                        });
+                    }
+                    from = end.max(start + 1);
+                    if from > hay.len() {
+                        break;
+                    }
+                    while from < hay.len() && !hay.is_char_boundary(from) {
+                        from += 1;
+                    }
+                }
+                walk(&b.deeper, prefix, needle, case_sensitive, whole_word, out);
+                prefix.pop();
+            }
+        }
+        let mut out = Vec::new();
+        walk(
+            &self.blocks,
+            &mut Vec::new(),
+            needle,
+            case_sensitive,
+            whole_word,
+            &mut out,
+        );
+        out
+    }
+
     /// Normalize adjacent text runs and remove empty ones.
     pub fn normalize(&mut self) {
         normalize_blocks(&mut self.blocks);
@@ -401,6 +482,166 @@ impl Header {
             }
             true
         });
+    }
+
+    /// Lines inside a `\begin_X` / `\end_X` header block (without the markers).
+    pub fn section_lines(&self, start: &str, end: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut inside = false;
+        for line in &self.lines {
+            let t = line.trim_end();
+            if t == start {
+                inside = true;
+                continue;
+            }
+            if t == end && inside {
+                break;
+            }
+            if inside {
+                out.push(line.clone());
+            }
+        }
+        out
+    }
+
+    /// Replace or insert a `\begin_X` / `\end_X` block in the header.
+    pub fn set_section_lines(&mut self, start: &str, end: &str, lines: &[String]) {
+        let mut begin = None;
+        let mut finish = None;
+        let mut inside = false;
+        for (i, line) in self.lines.iter().enumerate() {
+            let t = line.trim_end();
+            if t == start {
+                begin = Some(i);
+                inside = true;
+            } else if t == end && inside {
+                finish = Some(i);
+                break;
+            }
+        }
+        let cleaned: Vec<String> = lines
+            .iter()
+            .map(|l| l.to_string())
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        if let (Some(b), Some(e)) = (begin, finish) {
+            if cleaned.is_empty() {
+                self.lines.drain(b..=e);
+            } else {
+                let mut new_lines = vec![start.to_string()];
+                new_lines.extend(cleaned);
+                new_lines.push(end.to_string());
+                self.lines.splice(b..=e, new_lines);
+            }
+        } else if !cleaned.is_empty() {
+            let pos = self
+                .lines
+                .iter()
+                .position(|l| l.trim() == "\\end_header")
+                .unwrap_or(self.lines.len());
+            let mut new_lines = vec![start.to_string()];
+            new_lines.extend(cleaned);
+            new_lines.push(end.to_string());
+            for (off, line) in new_lines.into_iter().enumerate() {
+                self.lines.insert(pos + off, line);
+            }
+        }
+    }
+
+    /// Replace all header lines starting with one of the given prefixes.
+    pub fn set_prefixed_lines(&mut self, prefixes: &[&str], new_lines: &[String]) {
+        let mut in_preamble = false;
+        self.lines.retain(|line| {
+            let t = line.trim();
+            if t == "\\begin_preamble" {
+                in_preamble = true;
+                return true;
+            }
+            if t == "\\end_preamble" {
+                in_preamble = false;
+                return true;
+            }
+            if in_preamble {
+                return true;
+            }
+            !prefixes.iter().any(|p| t.starts_with(p))
+        });
+        if !new_lines.is_empty() {
+            let pos = self
+                .lines
+                .iter()
+                .position(|l| l.trim() == "\\end_header")
+                .unwrap_or(self.lines.len());
+            for (off, line) in new_lines.iter().enumerate() {
+                self.lines.insert(pos + off, line.clone());
+            }
+        }
+    }
+
+    /// Branch definitions as (name, selected) pairs.
+    pub fn branches(&self) -> Vec<(String, bool)> {
+        let mut out = Vec::new();
+        let mut current: Option<String> = None;
+        let mut selected = false;
+        for line in &self.lines {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("\\branch ") {
+                current = Some(rest.trim().to_string());
+                selected = false;
+            } else if current.is_some() && t.starts_with("\\selected ") {
+                selected = matches!(t.trim_start_matches("\\selected ").trim(), "true" | "1");
+            } else if t == "\\end_branch" {
+                if let Some(name) = current.take() {
+                    out.push((name, selected));
+                }
+            }
+        }
+        out
+    }
+
+    /// Replace all branch definitions in the header.
+    pub fn set_branches(&mut self, branches: &[(String, bool)]) {
+        let mut in_preamble = false;
+        let mut out = Vec::with_capacity(self.lines.len());
+        let mut in_branch = false;
+        for line in &self.lines {
+            let t = line.trim();
+            if t == "\\begin_preamble" {
+                in_preamble = true;
+            } else if t == "\\end_preamble" {
+                in_preamble = false;
+            }
+            if !in_preamble {
+                if t.starts_with("\\branch ") {
+                    in_branch = true;
+                    continue;
+                }
+                if in_branch {
+                    if t == "\\end_branch" {
+                        in_branch = false;
+                    }
+                    continue;
+                }
+            }
+            out.push(line.clone());
+        }
+        let pos = out
+            .iter()
+            .position(|l| l.trim() == "\\end_header")
+            .unwrap_or(out.len());
+        for (name, selected) in branches {
+            let block = [
+                format!("\\branch {name}"),
+                format!("\\selected {}", if *selected { "true" } else { "false" }),
+                "\\filename_suffix 0".to_string(),
+                "\\color #008000 #008000".to_string(),
+                "\\end_branch".to_string(),
+            ];
+            for (off, line) in block.into_iter().enumerate() {
+                out.insert(pos + off, line);
+            }
+        }
+        self.lines = out;
     }
 
     /// Whether a branch is selected in the header (None if undefined).

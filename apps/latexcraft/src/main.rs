@@ -205,6 +205,84 @@ impl Platform for NativePlatform {
         let _ = cmd.spawn();
     }
 
+    fn spellcheck(&mut self, text: &str) -> Result<Vec<String>, String> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("aspell")
+            .args(["list", "--lang=en"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Could not run aspell: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("aspell failed: {e}"))?;
+        let mut words: Vec<String> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        words.sort();
+        words.dedup();
+        Ok(words)
+    }
+
+    fn check_tex(&mut self, doc: &Document, _source_dir: Option<&Path>) -> Result<String, String> {
+        use std::process::Command;
+        let tex = latexcraft_core::export_latex(doc);
+        let dir = std::env::temp_dir().join("latexcraft-check");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("document.tex");
+        std::fs::write(&file, tex).map_err(|e| format!("cannot write temp file: {e}"))?;
+        let output = Command::new("chktex")
+            .args(["-q", "-n1", "-n2", "-n3"])
+            .arg(&file)
+            .output()
+            .map_err(|e| format!("Could not run chktex: {e}"))?;
+        let _ = std::fs::remove_file(&file);
+        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        Ok(text)
+    }
+
+    fn tex_info(&mut self) -> String {
+        use std::process::Command;
+        let mut out = String::new();
+        for tool in [
+            "pdflatex", "xelatex", "lualatex", "bibtex", "biber", "chktex", "aspell",
+        ] {
+            let version = Command::new(tool)
+                .arg("--version")
+                .output()
+                .ok()
+                .map(|o| {
+                    let s = String::from_utf8_lossy(&o.stdout);
+                    s.lines().next().unwrap_or("").trim().to_string()
+                })
+                .filter(|s| !s.is_empty());
+            match version {
+                Some(v) => out.push_str(&format!("{tool}: {v}\n")),
+                None => out.push_str(&format!("{tool}: not found\n")),
+            }
+        }
+        out
+    }
+
+    fn read_text_file(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(path).ok()
+    }
+
+    fn new_window(&mut self) -> bool {
+        if let Ok(exe) = std::env::current_exe() {
+            return std::process::Command::new(exe).spawn().is_ok();
+        }
+        false
+    }
+
     fn set_window_title(&mut self, _title: &str) {}
 
     fn is_web(&self) -> bool {

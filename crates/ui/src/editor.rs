@@ -88,6 +88,22 @@ fn char_to_byte(s: &str, char_idx: usize) -> usize {
         .unwrap_or(s.len())
 }
 
+fn nested_run_at(block: &Block, text: &str, char_index: usize) -> Option<usize> {
+    let byte = char_to_byte(text, char_index);
+    let mut pos = 0usize;
+    for (i, run) in block.runs.iter().enumerate() {
+        let len = ui_run_len(run);
+        if byte >= pos && byte < pos + len {
+            return matches!(run, Inline::Nested(_)).then_some(i);
+        }
+        if len == 0 && matches!(run, Inline::Nested(_)) && byte == pos {
+            return Some(i);
+        }
+        pos += len;
+    }
+    None
+}
+
 fn block_paths(
     blocks: &[Block],
     prefix: &mut Vec<usize>,
@@ -725,7 +741,7 @@ fn layout_block_text(
 }
 
 impl LatexApp {
-    pub(crate) fn editor(&mut self, ui: &mut Ui, _actions: &mut Vec<Action>) {
+    pub(crate) fn editor(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let mut inline_edit = self.inline_formula.take();
         let mut inline_commit: Option<(
             Vec<usize>,
@@ -1144,6 +1160,20 @@ impl LatexApp {
                                                                             }
                                                                         }
                                                                         if resp.clicked() {
+                                                                            if resp.double_clicked()
+                                                                                && let Some(range) = output.cursor_range
+                                                                                && let Some(idx) = nested_run_at(
+                                                                                    cell_block,
+                                                                                    &text,
+                                                                                    range.primary.index.0.min(range.secondary.index.0),
+                                                                                )
+                                                                            {
+                                                                                self.open_nested_editor(
+                                                                                    path.clone(),
+                                                                                    Some((r, c, bi)),
+                                                                                    idx,
+                                                                                );
+                                                                            }
                                                                             if let Some(pointer) = ui.ctx().pointer_interact_pos() {
                                                                                 let mut handled = false;
                                                                                 if let Some((run_index, _)) = formula_rects
@@ -1791,6 +1821,43 @@ impl LatexApp {
                                     .layouter(&mut layouter)
                                     .show(ui);
                                 let resp = &output.response;
+                                resp.context_menu(|ui| {
+                                    if ui.button("Paragraph Settings…").clicked() {
+                                        actions.push(Action::OpenDialog(
+                                            crate::DialogKind::Paragraph,
+                                        ));
+                                        ui.close();
+                                    }
+                                    if ui.button("Text Properties…").clicked() {
+                                        actions.push(Action::OpenDialog(
+                                            crate::DialogKind::TextProperties,
+                                        ));
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if ui.button("Move Paragraph Up").clicked() {
+                                        actions.push(Action::MoveUp);
+                                        ui.close();
+                                    }
+                                    if ui.button("Move Paragraph Down").clicked() {
+                                        actions.push(Action::MoveDown);
+                                        ui.close();
+                                    }
+                                    if ui.button("Delete Paragraph").clicked() {
+                                        actions.push(Action::DeleteParagraph);
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    ui.menu_button("Layout", |ui| {
+                                        for layout in latexcraft_core::LAYOUTS {
+                                            let label = latexcraft_core::layout_menu_label(layout);
+                                            if ui.button(label).clicked() {
+                                                actions.push(Action::SetLayout(layout.to_string()));
+                                                ui.close();
+                                            }
+                                        }
+                                    });
+                                });
 
                                 // Paint equations and graphics over their transparent
                                 // placeholders; remember rectangles for editing.
@@ -1966,6 +2033,16 @@ impl LatexApp {
                                     self.selected = Some(path.clone());
                                     self.selected_cell = None;
                                     self.dialog = None;
+                                    if resp.double_clicked()
+                                        && let Some(range) = output.cursor_range
+                                        && let Some(idx) = nested_run_at(
+                                            &block,
+                                            &text,
+                                            range.primary.index.0.min(range.secondary.index.0),
+                                        )
+                                    {
+                                        self.open_nested_editor(path.clone(), None, idx);
+                                    }
                                     if let Some(pointer) = ui.ctx().pointer_interact_pos() {
                                         let mut handled = false;
                                         if let Some((run_index, _)) = formula_rects

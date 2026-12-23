@@ -106,6 +106,21 @@ pub trait Platform {
     }
     /// Open a document asset in an external application (desktop only).
     fn open_external_path(&mut self, _path: &str) {}
+    fn spellcheck(&mut self, _text: &str) -> Result<Vec<String>, String> {
+        Err("Spell checking is not available in this build.".to_string())
+    }
+    fn check_tex(&mut self, _doc: &Document, _source_dir: Option<&Path>) -> Result<String, String> {
+        Err("TeX checking is available in the desktop app.".to_string())
+    }
+    fn tex_info(&mut self) -> String {
+        "TeX information is available in the desktop app.".to_string()
+    }
+    fn read_text_file(&self, _path: &str) -> Option<String> {
+        None
+    }
+    fn new_window(&mut self) -> bool {
+        false
+    }
 }
 
 /// The action waiting for the user to save/discard unsaved changes.
@@ -168,6 +183,13 @@ pub enum DialogKind {
     MathMatrix,
     MathDelimiter,
     MathMacro,
+    EditNested,
+    Spellchecker,
+    Thesaurus,
+    CheckTex,
+    TexInfo,
+    Compare,
+    Preferences,
     UnsavedChanges {
         action: UnsavedAction,
     },
@@ -248,6 +270,11 @@ pub enum Action {
         display: bool,
     },
     MathFontStyle(String),
+    RunSpellcheck,
+    RunTeXCheck,
+    RunCompare,
+    NewWindow,
+    ToggleSplit,
     ApplyDocumentSettings {
         textclass: String,
         language: String,
@@ -263,6 +290,14 @@ pub enum Action {
 pub struct GraphicsTarget {
     pub path: Vec<usize>,
     /// When editing a graphic inside a table cell: (row, column, cell block index).
+    pub cell: Option<(usize, usize, usize)>,
+    pub index: usize,
+}
+
+/// Location of a nested inset being edited in the shared inset editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NestedTarget {
+    pub path: Vec<usize>,
     pub cell: Option<(usize, usize, usize)>,
     pub index: usize,
 }
@@ -450,6 +485,13 @@ pub struct LatexApp {
     pub macro_name: String,
     pub macro_args: usize,
     pub macro_body: String,
+    pub nested_target: Option<NestedTarget>,
+    pub nested_kind: String,
+    pub nested_content: String,
+    pub nested_caption: String,
+    pub nested_opts: String,
+    pub nested_raw: String,
+    pub nested_has_caption: bool,
     pub tex_code: String,
     pub note_text: String,
     pub table_rows: usize,
@@ -506,6 +548,26 @@ pub struct LatexApp {
     pub settings_math_numbering_side: String,
     pub settings_default_output_format: String,
     pub settings_output_sync: bool,
+    pub settings_modules: String,
+    pub settings_local_layout: String,
+    pub settings_includeonly: String,
+    pub settings_tracking_changes: bool,
+    pub settings_output_changes: bool,
+    pub settings_use_indices: bool,
+    pub settings_hyperref: bool,
+    pub settings_refstyle: bool,
+    pub settings_formatted_ref: bool,
+    pub settings_float_placement: String,
+    pub settings_float_alignment: String,
+    pub settings_listings_params: String,
+    pub settings_use_minted: bool,
+    pub settings_bullets: String,
+    pub settings_branches: Vec<(String, bool)>,
+    pub settings_new_branch: String,
+    pub settings_color_font: String,
+    pub settings_color_note: String,
+    pub settings_color_background: String,
+    pub settings_color_box: String,
     pub engine: Engine,
     pub compile_log: Option<String>,
     pub pdf: Option<Vec<u8>>,
@@ -517,6 +579,17 @@ pub struct LatexApp {
     pub inline_formula: Option<InlineFormulaEdit>,
     pub focus_request: Option<Vec<usize>>,
     pub selected_cell: Option<(usize, usize, usize)>,
+    pub find_case_sensitive: bool,
+    pub find_whole_words: bool,
+    pub show_toolbar_extra: bool,
+    pub show_toolbar_math: bool,
+    pub split_view: bool,
+    pub spell_output: String,
+    pub thesaurus_word: String,
+    pub thesaurus_output: String,
+    pub tex_info_text: String,
+    pub compare_path: String,
+    pub compare_output: String,
     allow_close: bool,
 }
 
@@ -704,6 +777,13 @@ impl LatexApp {
             macro_name: "mycommand".to_string(),
             macro_args: 1,
             macro_body: String::new(),
+            nested_target: None,
+            nested_kind: String::new(),
+            nested_content: String::new(),
+            nested_caption: String::new(),
+            nested_opts: String::new(),
+            nested_raw: String::new(),
+            nested_has_caption: false,
             tex_code: String::new(),
             note_text: String::new(),
             table_rows: 3,
@@ -760,6 +840,26 @@ impl LatexApp {
             settings_math_numbering_side: "default".to_string(),
             settings_default_output_format: "default".to_string(),
             settings_output_sync: false,
+            settings_modules: String::new(),
+            settings_local_layout: String::new(),
+            settings_includeonly: String::new(),
+            settings_tracking_changes: false,
+            settings_output_changes: false,
+            settings_use_indices: false,
+            settings_hyperref: false,
+            settings_refstyle: false,
+            settings_formatted_ref: false,
+            settings_float_placement: String::new(),
+            settings_float_alignment: String::new(),
+            settings_listings_params: String::new(),
+            settings_use_minted: false,
+            settings_bullets: String::new(),
+            settings_branches: Vec::new(),
+            settings_new_branch: String::new(),
+            settings_color_font: String::new(),
+            settings_color_note: String::new(),
+            settings_color_background: String::new(),
+            settings_color_box: String::new(),
             engine: Engine::Auto,
             compile_log: None,
             pdf: None,
@@ -771,6 +871,17 @@ impl LatexApp {
             inline_formula: None,
             focus_request: None,
             selected_cell: None,
+            find_case_sensitive: false,
+            find_whole_words: false,
+            show_toolbar_extra: true,
+            show_toolbar_math: true,
+            split_view: false,
+            spell_output: String::new(),
+            thesaurus_word: String::new(),
+            thesaurus_output: String::new(),
+            tex_info_text: String::new(),
+            compare_path: String::new(),
+            compare_output: String::new(),
             allow_close: false,
         };
         app.rebuild_cache();
@@ -1575,6 +1686,80 @@ impl LatexApp {
                     self.dialog = None;
                     self.status = "Document settings updated".to_string();
                 }
+                Action::ToggleSplit => {
+                    self.split_view = !self.split_view;
+                    self.status = if self.split_view {
+                        "Split view enabled".to_string()
+                    } else {
+                        "Split view disabled".to_string()
+                    };
+                }
+                Action::NewWindow => {
+                    if !self.backend.new_window() {
+                        self.status = "New window is not available in this build".to_string();
+                    }
+                }
+                Action::RunSpellcheck => match self.backend.spellcheck(&self.doc.plain_text()) {
+                    Ok(words) => {
+                        if words.is_empty() {
+                            self.spell_output = "No spelling mistakes found.".to_string();
+                        } else {
+                            self.spell_output = format!(
+                                "Possible misspellings ({}):\n{}",
+                                words.len(),
+                                words.join("\n")
+                            );
+                        }
+                    }
+                    Err(e) => self.spell_output = e,
+                },
+                Action::RunTeXCheck => {
+                    let dir = self.path.as_deref().and_then(Path::parent);
+                    match self.backend.check_tex(&self.doc, dir) {
+                        Ok(out) => {
+                            self.spell_output = if out.trim().is_empty() {
+                                "No TeX issues reported.".to_string()
+                            } else {
+                                out
+                            };
+                        }
+                        Err(e) => self.spell_output = e,
+                    }
+                }
+                Action::RunCompare => {
+                    let path = self.compare_path.trim().to_string();
+                    let current = self.doc.plain_text();
+                    match self.backend.read_text_file(&path) {
+                        Some(other) => {
+                            let a: Vec<&str> = other.lines().collect();
+                            let b: Vec<&str> = current.lines().collect();
+                            let mut out = String::new();
+                            let max = a.len().max(b.len());
+                            let mut diff = 0;
+                            for i in 0..max {
+                                let la = a.get(i).copied().unwrap_or("");
+                                let lb = b.get(i).copied().unwrap_or("");
+                                if la != lb {
+                                    diff += 1;
+                                    if diff <= 40 {
+                                        out.push_str(&format!(
+                                            "Line {}:\n  file: {}\n  doc:  {}\n",
+                                            i + 1,
+                                            la,
+                                            lb
+                                        ));
+                                    }
+                                }
+                            }
+                            self.compare_output = if diff == 0 {
+                                "Documents have identical text.".to_string()
+                            } else {
+                                format!("{diff} differing line(s):\n{out}")
+                            };
+                        }
+                        None => self.compare_output = format!("Cannot read {path}"),
+                    }
+                }
                 Action::ToggleOutline => self.show_outline = !self.show_outline,
                 Action::ToggleSource => self.show_source = !self.show_source,
                 Action::ToggleLog => self.show_log = !self.show_log,
@@ -1719,7 +1904,11 @@ impl LatexApp {
     }
 
     fn find_next(&mut self) {
-        let hits = self.doc.find_all(&self.find_query);
+        let hits = self.doc.find_all_options(
+            &self.find_query,
+            self.find_case_sensitive,
+            self.find_whole_words,
+        );
         if hits.is_empty() {
             self.status = format!("No matches for '{}'", self.find_query);
             return;
@@ -1737,51 +1926,89 @@ impl LatexApp {
         }
         let q = self.find_query.clone();
         let r = self.replace_query.clone();
+        let case_sensitive = self.find_case_sensitive;
+        let whole_word = self.find_whole_words;
         self.push_undo();
-        fn walk(blocks: &mut [Block], q: &str, r: &str) -> usize {
+        fn walk(
+            blocks: &mut [Block],
+            q: &str,
+            r: &str,
+            case_sensitive: bool,
+            whole_word: bool,
+        ) -> usize {
             let mut n = 0;
             for b in blocks {
                 for inline in &mut b.runs {
                     if let Inline::Text { text, .. } = inline {
-                        let replaced = replace_ci(text, q, r);
+                        let replaced = replace_opts(text, q, r, case_sensitive, whole_word);
                         if replaced != *text {
-                            n += replaced
-                                .matches(r)
-                                .count()
-                                .saturating_sub(text.matches(r).count());
+                            n += 1;
                             *text = replaced;
                         }
                     }
                 }
-                n += walk(&mut b.deeper, q, r);
+                n += walk(&mut b.deeper, q, r, case_sensitive, whole_word);
             }
             n
         }
-        walk(&mut self.doc.blocks, &q, &r);
+        walk(&mut self.doc.blocks, &q, &r, case_sensitive, whole_word);
         self.dirty = true;
         self.rebuild_cache();
         self.status = "Replaced matches".to_string();
     }
 }
 
-fn replace_ci(text: &str, needle: &str, replacement: &str) -> String {
-    let lower = text.to_lowercase();
-    let nlower = needle.to_lowercase();
-    if nlower.is_empty() {
+fn replace_opts(
+    text: &str,
+    needle: &str,
+    replacement: &str,
+    case_sensitive: bool,
+    whole_word: bool,
+) -> String {
+    if needle.is_empty() {
         return text.to_string();
     }
+    let hay = if case_sensitive {
+        text.to_string()
+    } else {
+        text.to_lowercase()
+    };
+    let n = if case_sensitive {
+        needle.to_string()
+    } else {
+        needle.to_lowercase()
+    };
     let mut out = String::new();
     let mut from = 0usize;
     let mut matched = false;
-    while let Some(pos) = lower[from..].find(&nlower) {
+    while let Some(pos) = hay[from..].find(&n) {
         let start = from + pos;
-        let end = start + nlower.len();
-        if text.is_char_boundary(start) && text.is_char_boundary(end) {
+        let end = start + n.len();
+        let boundary_ok = if whole_word {
+            let before = text[..start.min(text.len())]
+                .chars()
+                .next_back()
+                .map(|c| !c.is_alphanumeric() && c != '_')
+                .unwrap_or(true);
+            let after = text[end.min(text.len())..]
+                .chars()
+                .next()
+                .map(|c| !c.is_alphanumeric() && c != '_')
+                .unwrap_or(true);
+            before && after
+        } else {
+            true
+        };
+        if boundary_ok && text.is_char_boundary(start) && text.is_char_boundary(end) {
             out.push_str(&text[from..start]);
             out.push_str(replacement);
             from = end;
             matched = true;
         } else {
+            out.push_str(&text[from..end.max(from)]);
+            from = end.max(from);
+        }
+        if from >= text.len() {
             break;
         }
     }
@@ -1930,7 +2157,14 @@ impl eframe::App for LatexApp {
                     .inner_margin(egui::Margin::same(0)),
             )
             .show(ui, |ui| {
-                self.editor(ui, &mut actions);
+                if self.split_view {
+                    ui.columns(2, |cols| {
+                        self.editor(&mut cols[0], &mut actions);
+                        self.editor(&mut cols[1], &mut actions);
+                    });
+                } else {
+                    self.editor(ui, &mut actions);
+                }
             });
         self.dialogs(&ctx, &mut actions);
         self.handle_actions(&ctx, actions);
@@ -2027,6 +2261,7 @@ impl LatexApp {
                             );
                         }
                         ui.separator();
+                        Self::menu_item(ui, actions, "New Window", "", Action::NewWindow);
                         Self::menu_item(ui, actions, "Quit", "Ctrl+Q", Action::Quit);
                     });
                     ui.menu_button("Edit", |ui| {
@@ -2038,6 +2273,13 @@ impl LatexApp {
                             actions,
                             "Find & Replace…",
                             "Ctrl+F",
+                            Action::ToggleFind,
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Find & Replace (Advanced)…",
+                            "",
                             Action::ToggleFind,
                         );
                         Self::menu_item(ui, actions, "Move Paragraph Up", "Alt+Up", Action::MoveUp);
@@ -2220,6 +2462,40 @@ impl LatexApp {
                             actions.push(Action::ToggleDark);
                             ui.close();
                         }
+                        ui.menu_button("Toolbars", |ui| {
+                            if ui
+                                .button(format!(
+                                    "{} Extra Toolbar",
+                                    if self.show_toolbar_extra { "✓" } else { " " }
+                                ))
+                                .clicked()
+                            {
+                                self.show_toolbar_extra = !self.show_toolbar_extra;
+                                ui.close();
+                            }
+                            if ui
+                                .button(format!(
+                                    "{} Math Toolbar",
+                                    if self.show_toolbar_math { "✓" } else { " " }
+                                ))
+                                .clicked()
+                            {
+                                self.show_toolbar_math = !self.show_toolbar_math;
+                                ui.close();
+                            }
+                        });
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            if self.split_view {
+                                "Close Split View"
+                            } else {
+                                "Split View"
+                            },
+                            "",
+                            Action::ToggleSplit,
+                        );
+                        ui.separator();
                         Self::menu_item(ui, actions, "Fullscreen", "F11", Action::Fullscreen);
                         Self::menu_item(ui, actions, "Zoom In", "Ctrl++", Action::ZoomIn);
                         Self::menu_item(ui, actions, "Zoom Out", "Ctrl+-", Action::ZoomOut);
@@ -2768,14 +3044,80 @@ impl LatexApp {
                             "",
                             Action::OpenDialog(DialogKind::DocumentSettings),
                         );
+                        let tracking = self
+                            .doc
+                            .header
+                            .get("tracking_changes")
+                            .is_some_and(|v| !matches!(v.trim(), "0" | "false"));
+                        if ui
+                            .button(format!(
+                                "{} Track Changes",
+                                if tracking { "✓" } else { " " }
+                            ))
+                            .clicked()
+                        {
+                            self.doc
+                                .header
+                                .set("tracking_changes", if tracking { "false" } else { "true" });
+                            self.dirty = true;
+                            self.status = if tracking {
+                                "Change tracking disabled".to_string()
+                            } else {
+                                "Change tracking enabled".to_string()
+                            };
+                            ui.close();
+                        }
                     });
                     ui.menu_button("Tools", |ui| {
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Spellchecker…",
+                            "",
+                            Action::OpenDialog(DialogKind::Spellchecker),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Thesaurus…",
+                            "",
+                            Action::OpenDialog(DialogKind::Thesaurus),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Check TeX…",
+                            "",
+                            Action::OpenDialog(DialogKind::CheckTex),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "TeX Information…",
+                            "",
+                            Action::OpenDialog(DialogKind::TexInfo),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Compare…",
+                            "",
+                            Action::OpenDialog(DialogKind::Compare),
+                        );
+                        ui.separator();
                         Self::menu_item(
                             ui,
                             actions,
                             "Statistics…",
                             "",
                             Action::OpenDialog(DialogKind::Statistics),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Preferences…",
+                            "",
+                            Action::OpenDialog(DialogKind::Preferences),
                         );
                         ui.separator();
                         Self::menu_item(
@@ -3120,175 +3462,179 @@ impl LatexApp {
                         true,
                     );
                 });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(2.0, 1.0);
-                    // Second toolbar row, like LyX's Extra toolbar.
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::Bullets,
-                        "Itemize",
-                        "Set itemized list layout",
-                        Action::SetLayout("Itemize".into()),
-                        false,
-                        true,
-                    );
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::Numbers,
-                        "Enumerate",
-                        "Set numbered list layout",
-                        Action::SetLayout("Enumerate".into()),
-                        false,
-                        true,
-                    );
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::Section,
-                        "Section",
-                        "Set Section layout",
-                        Action::SetLayout("Section".into()),
-                        false,
-                        true,
-                    );
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::Subsection,
-                        "Subsection",
-                        "Set Subsection layout",
-                        Action::SetLayout("Subsection".into()),
-                        false,
-                        true,
-                    );
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::Paragraph,
-                        "Paragraph",
-                        "Set Paragraph layout",
-                        Action::SetLayout("Paragraph".into()),
-                        false,
-                        true,
-                    );
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::Quote,
-                        "Quote",
-                        "Set Quote layout",
-                        Action::SetLayout("Quote".into()),
-                        false,
-                        true,
-                    );
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::NewParagraph,
-                        "New paragraph",
-                        "Insert a new Standard paragraph",
-                        Action::InsertParagraph,
-                        false,
-                        true,
-                    );
+                if self.show_toolbar_extra {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(2.0, 1.0);
+                        // Second toolbar row.
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::Bullets,
+                            "Itemize",
+                            "Set itemized list layout",
+                            Action::SetLayout("Itemize".into()),
+                            false,
+                            true,
+                        );
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::Numbers,
+                            "Enumerate",
+                            "Set numbered list layout",
+                            Action::SetLayout("Enumerate".into()),
+                            false,
+                            true,
+                        );
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::Section,
+                            "Section",
+                            "Set Section layout",
+                            Action::SetLayout("Section".into()),
+                            false,
+                            true,
+                        );
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::Subsection,
+                            "Subsection",
+                            "Set Subsection layout",
+                            Action::SetLayout("Subsection".into()),
+                            false,
+                            true,
+                        );
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::Paragraph,
+                            "Paragraph",
+                            "Set Paragraph layout",
+                            Action::SetLayout("Paragraph".into()),
+                            false,
+                            true,
+                        );
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::Quote,
+                            "Quote",
+                            "Set Quote layout",
+                            Action::SetLayout("Quote".into()),
+                            false,
+                            true,
+                        );
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::NewParagraph,
+                            "New paragraph",
+                            "Insert a new Standard paragraph",
+                            Action::InsertParagraph,
+                            false,
+                            true,
+                        );
+                        ui.separator();
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::AlignLeft,
+                            "Align left",
+                            "Align paragraph left",
+                            Action::Align(Align::Left),
+                            align == Align::Left,
+                            true,
+                        );
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::AlignCenter,
+                            "Align center",
+                            "Align paragraph center",
+                            Action::Align(Align::Center),
+                            align == Align::Center,
+                            true,
+                        );
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::AlignRight,
+                            "Align right",
+                            "Align paragraph right",
+                            Action::Align(Align::Right),
+                            align == Align::Right,
+                            true,
+                        );
+                        ui.separator();
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::Indent,
+                            "Increase depth",
+                            "Increase list depth (Alt+Shift+Right)",
+                            Action::Indent,
+                            false,
+                            true,
+                        );
+                        Self::icon_tool(
+                            ui,
+                            actions,
+                            &palette,
+                            icons::Icon::Outdent,
+                            "Decrease depth",
+                            "Decrease list depth (Alt+Shift+Left)",
+                            Action::Outdent,
+                            false,
+                            true,
+                        );
+                    });
+                }
+                if self.show_toolbar_math {
                     ui.separator();
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::AlignLeft,
-                        "Align left",
-                        "Align paragraph left",
-                        Action::Align(Align::Left),
-                        align == Align::Left,
-                        true,
-                    );
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::AlignCenter,
-                        "Align center",
-                        "Align paragraph center",
-                        Action::Align(Align::Center),
-                        align == Align::Center,
-                        true,
-                    );
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::AlignRight,
-                        "Align right",
-                        "Align paragraph right",
-                        Action::Align(Align::Right),
-                        align == Align::Right,
-                        true,
-                    );
-                    ui.separator();
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::Indent,
-                        "Increase depth",
-                        "Increase list depth (Alt+Shift+Right)",
-                        Action::Indent,
-                        false,
-                        true,
-                    );
-                    Self::icon_tool(
-                        ui,
-                        actions,
-                        &palette,
-                        icons::Icon::Outdent,
-                        "Decrease depth",
-                        "Decrease list depth (Alt+Shift+Left)",
-                        Action::Outdent,
-                        false,
-                        true,
-                    );
-                });
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Math:").small().color(palette.muted));
-                    for (label, tip, source) in [
-                        ("∑", "Insert sum", "\\sum_{i=1}^{n}"),
-                        ("∫", "Insert integral", "\\int_{a}^{b}"),
-                        ("√", "Insert square root", "\\sqrt{}"),
-                        ("a/b", "Insert fraction", "\\frac{}{}"),
-                        ("x²", "Insert superscript", "x^{}"),
-                        ("xₙ", "Insert subscript", "x_{}"),
-                        ("( )", "Insert delimiters", "\\left( \\right)"),
-                        ("α", "Insert alpha", "\\alpha"),
-                        ("≤", "Insert less or equal", "\\leq"),
-                    ] {
-                        if ui.small_button(label).on_hover_text(tip).clicked() {
-                            actions.push(Action::InsertFormula {
-                                source: source.to_string(),
-                                display: false,
-                            });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Math:").small().color(palette.muted));
+                        for (label, tip, source) in [
+                            ("∑", "Insert sum", "\\sum_{i=1}^{n}"),
+                            ("∫", "Insert integral", "\\int_{a}^{b}"),
+                            ("√", "Insert square root", "\\sqrt{}"),
+                            ("a/b", "Insert fraction", "\\frac{}{}"),
+                            ("x²", "Insert superscript", "x^{}"),
+                            ("xₙ", "Insert subscript", "x_{}"),
+                            ("( )", "Insert delimiters", "\\left( \\right)"),
+                            ("α", "Insert alpha", "\\alpha"),
+                            ("≤", "Insert less or equal", "\\leq"),
+                        ] {
+                            if ui.small_button(label).on_hover_text(tip).clicked() {
+                                actions.push(Action::InsertFormula {
+                                    source: source.to_string(),
+                                    display: false,
+                                });
+                            }
                         }
-                    }
-                    if ui.small_button("Matrix…").clicked() {
-                        actions.push(Action::OpenDialog(DialogKind::MathMatrix));
-                    }
-                    if ui.small_button("Delimiters…").clicked() {
-                        actions.push(Action::OpenDialog(DialogKind::MathDelimiter));
-                    }
-                    if ui.small_button("Macro…").clicked() {
-                        actions.push(Action::OpenDialog(DialogKind::MathMacro));
-                    }
-                });
+                        if ui.small_button("Matrix…").clicked() {
+                            actions.push(Action::OpenDialog(DialogKind::MathMatrix));
+                        }
+                        if ui.small_button("Delimiters…").clicked() {
+                            actions.push(Action::OpenDialog(DialogKind::MathDelimiter));
+                        }
+                        if ui.small_button("Macro…").clicked() {
+                            actions.push(Action::OpenDialog(DialogKind::MathMacro));
+                        }
+                    });
+                }
             });
     }
 
@@ -3328,6 +3674,8 @@ impl LatexApp {
                 ui.horizontal(|ui| {
                     ui.label("Find:");
                     ui.add(egui::TextEdit::singleline(&mut self.find_query).desired_width(200.0));
+                    ui.checkbox(&mut self.find_case_sensitive, "Case sensitive");
+                    ui.checkbox(&mut self.find_whole_words, "Whole words");
                     if ui.button("Find Next").clicked() {
                         actions.push(Action::FindNext);
                     }
