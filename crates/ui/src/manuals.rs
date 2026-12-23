@@ -235,9 +235,13 @@ See the Additional manual for the Graphics dialog.
 const MATH: &str = r#"LaTeXCraft Mathematics
 
 Entering formulas
-Press Ctrl+M for an inline formula or Ctrl+Shift+M for display math. The formula
-dialog edits LaTeX source and shows a live preview. Displayed formulas are wrapped in
-\[ ... \] or a LaTeX environment; inline formulas use $...$.
+Press Ctrl+M to insert an inline math element directly into the paragraph, or
+Ctrl+Shift+M for a displayed math element. No popup dialog is used: the math element
+is part of the document, shows a live typeset preview with an inline LaTeX source
+field, and receives focus immediately so you can type right away. Clicking a formula
+activates it in place; Enter commits and returns to the text, Escape cancels. The
+math remains active even if keyboard focus moves to a toolbar or palette, so math
+symbol buttons (including Greek letters) insert at the caret of the active formula.
 
 Labels and references
 Enter a label in the formula dialog; LaTeXCraft appends \label{name} inside the
@@ -271,6 +275,9 @@ external CAS.
 Math toolbar
 The math toolbar row has quick buttons and palette menus for Greek letters, arrows,
 operators, relations, delimiters, accents, functions, matrices, delimiters and macros.
+Clicking any symbol first inserts into the active in-document math element (creating
+one at the caret when none is active); the element keeps focus or regains it so you
+can keep typing.
 The package loading modes in Document Settings > Math Options control whether
 amsmath, amssymb, cancel, esint, mathdots, mathtools, mhchem, stackrel, stmaryrd and
 undertilde are loaded automatically, always or never.
