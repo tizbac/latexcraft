@@ -904,3 +904,31 @@ fn script_preview_listings_and_external_exports() {
             .any(|r| matches!(r, Inline::Nested(n) if n.kind == "listings"))
     );
 }
+
+#[test]
+fn box_size_color_and_alignment_exports() {
+    let mut doc = Document::new();
+    doc.blocks[0].runs.clear();
+    let mut b = Block::new("Plain Layout");
+    b.set_plain_text("hi");
+    doc.blocks[0].runs.push(Inline::Nested(NestedInset {
+        kind: "Box Boxed".into(),
+        opts: vec![
+            "hor_pos \"l\"".into(),
+            "width \"5cm\"".into(),
+            "thickness \"1pt\"".into(),
+            "separation \"4pt\"".into(),
+            "framecolor \"red\"".into(),
+            "backgroundcolor \"yellow\"".into(),
+            "status collapsed".into(),
+        ],
+        blocks: vec![b],
+        raw_body: vec![],
+    }));
+    let tex = export_latex(&doc);
+    assert!(tex.contains("\\setlength{\\fboxrule}{1pt}"), "{tex}");
+    assert!(
+        tex.contains("\\fcolorbox{red}{yellow}{\\parbox{5cm}{hi}}"),
+        "{tex}"
+    );
+}

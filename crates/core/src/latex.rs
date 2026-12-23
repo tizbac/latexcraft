@@ -624,11 +624,59 @@ impl Exporter {
             }
             "Box" => {
                 let text = self.nested_inline_text(&n.blocks);
-                match n.variant() {
-                    "Boxed" => format!("\\fbox{{{text}}}"),
+                let get = |key: &str| -> Option<String> {
+                    n.opts.iter().find_map(|opt| {
+                        let t = opt.trim();
+                        t.strip_prefix(key)
+                            .filter(|rest| rest.is_empty() || rest.starts_with(' '))
+                            .map(|rest| rest.trim().trim_matches('"').to_string())
+                    })
+                };
+                let width = get("width")
+                    .filter(|v| !v.is_empty() && v != "0pt")
+                    .map(|v| crate::model::lyx_length_to_tex(&v));
+                let thickness = get("thickness").unwrap_or_default();
+                let separation = get("separation").unwrap_or_default();
+                let shadowsize = get("shadowsize").unwrap_or_default();
+                let frame = get("framecolor").unwrap_or_else(|| "black".to_string());
+                let background = get("backgroundcolor").unwrap_or_else(|| "none".to_string());
+                let hor_pos = get("hor_pos").unwrap_or_else(|| "c".to_string());
+                let colorbox = background != "none" || (frame != "black" && !frame.is_empty());
+                let variant = n.variant();
+                let raw = match variant {
+                    "Boxed" => {
+                        let mut body = if let Some(w) = &width {
+                            if hor_pos == "c" || hor_pos.is_empty() {
+                                format!("\\framebox[{w}]{{{text}}}")
+                            } else {
+                                format!("\\framebox[{w}][{hor_pos}]{{{text}}}")
+                            }
+                        } else {
+                            format!("\\fbox{{{text}}}")
+                        };
+                        if colorbox {
+                            let bg = if background == "none" {
+                                "white"
+                            } else {
+                                &background
+                            };
+                            let inner = if let Some(w) = &width {
+                                format!("\\parbox{{{w}}}{{{text}}}")
+                            } else {
+                                text.clone()
+                            };
+                            body = format!("\\fcolorbox{{{frame}}}{{{bg}}}{{{inner}}}");
+                        }
+                        body
+                    }
                     "Framed" => {
                         self.uses.insert("framed");
-                        format!("\\begin{{framed}}\n{text}\n\\end{{framed}}")
+                        let inner = if let Some(w) = &width {
+                            format!("\\parbox{{{w}}}{{{text}}}")
+                        } else {
+                            text.clone()
+                        };
+                        format!("\\begin{{framed}}\n{inner}\n\\end{{framed}}")
                     }
                     "ovalbox" => {
                         self.uses.insert("fancybox");
@@ -644,14 +692,80 @@ impl Exporter {
                     }
                     "Shaded" => {
                         self.uses.insert("framed");
-                        format!("\\begin{{shaded}}\n{text}\n\\end{{shaded}}")
+                        let inner = if background != "none" {
+                            format!("\\colorbox{{{background}}}{{{text}}}")
+                        } else if let Some(w) = &width {
+                            format!("\\parbox{{{w}}}{{{text}}}")
+                        } else {
+                            text.clone()
+                        };
+                        format!("\\begin{{shaded}}\n{inner}\n\\end{{shaded}}")
                     }
                     "Doublebox" => {
                         self.uses.insert("fancybox");
                         format!("\\doublebox{{{text}}}")
                     }
-                    _ => text,
+                    _ => {
+                        if colorbox {
+                            let bg = if background == "none" {
+                                "white"
+                            } else {
+                                &background
+                            };
+                            let inner = if let Some(w) = &width {
+                                format!("\\parbox{{{w}}}{{{text}}}")
+                            } else {
+                                text.clone()
+                            };
+                            format!("\\fcolorbox{{{frame}}}{{{bg}}}{{{inner}}}")
+                        } else if let Some(w) = &width {
+                            format!("\\parbox{{{w}}}{{{text}}}")
+                        } else {
+                            text.clone()
+                        }
+                    }
+                };
+                let mut boxed_text = raw;
+                if variant == "Framed"
+                    && ((!thickness.is_empty() && thickness != "0.4pt")
+                        || (!separation.is_empty() && separation != "3pt"))
+                {
+                    boxed_text = format!(
+                        "{{\\FrameRule {}\n\\FrameSep {}\n{}}}",
+                        if thickness.is_empty() {
+                            "0.4pt"
+                        } else {
+                            &thickness
+                        },
+                        if separation.is_empty() {
+                            "3pt"
+                        } else {
+                            &separation
+                        },
+                        boxed_text
+                    );
+                } else if variant != "Framed"
+                    && !matches!(variant, "Shaded")
+                    && ((!thickness.is_empty() && thickness != "0.4pt")
+                        || (!separation.is_empty() && separation != "3pt"))
+                {
+                    boxed_text = format!(
+                        "{{\\setlength{{\\fboxrule}}{{{}}}\\setlength{{\\fboxsep}}{{{}}}{}\n}}",
+                        if thickness.is_empty() {
+                            "0.4pt"
+                        } else {
+                            &thickness
+                        },
+                        if separation.is_empty() {
+                            "3pt"
+                        } else {
+                            &separation
+                        },
+                        boxed_text
+                    );
                 }
+                let _ = shadowsize;
+                boxed_text
             }
             "Float" => {
                 let env = if n.variant().starts_with("figure") {

@@ -436,6 +436,17 @@ impl LatexApp {
             DialogKind::Box => {
                 self.box_kind = "Frameless".to_string();
                 self.box_content.clear();
+                self.box_width.clear();
+                self.box_height.clear();
+                self.box_align = "c".to_string();
+                self.box_valign = "c".to_string();
+                self.box_inner = "none".to_string();
+                self.box_thickness = "0.4pt".to_string();
+                self.box_separation = "3pt".to_string();
+                self.box_shadowsize = "4pt".to_string();
+                self.box_framecolor = "black".to_string();
+                self.box_backgroundcolor = "none".to_string();
+                self.box_allow_page_breaks = false;
             }
             DialogKind::Float => {
                 self.float_kind = "figure".to_string();
@@ -1125,33 +1136,57 @@ impl LatexApp {
             }
             DialogKind::Box => {
                 let content = self.box_content.clone();
-                let variant = match self.box_kind.as_str() {
+                let mut variant = match self.box_kind.as_str() {
                     "Boxed" | "Framed" | "ovalbox" | "Ovalbox" | "Shadowbox" | "Shaded"
                     | "Doublebox" => self.box_kind.clone(),
                     _ => "Frameless".to_string(),
                 };
+                if self.box_allow_page_breaks && variant == "Boxed" {
+                    variant = "Framed".to_string();
+                }
                 let mut b = Block::new("Plain Layout");
                 if !content.is_empty() {
                     b.set_plain_text(&content);
                 }
+                let inner = match self.box_inner.as_str() {
+                    "parbox" => "parbox",
+                    "minipage" => "minipage",
+                    _ => "none",
+                };
+                let width = self.box_width.trim();
+                let width = if width.is_empty() { "100col%" } else { width };
+                let height = self.box_height.trim();
+                let height = if height.is_empty() { "1in" } else { height };
+                let align = match self.box_align.as_str() {
+                    "l" | "left" => "l",
+                    "r" | "right" => "r",
+                    _ => "c",
+                };
+                let valign = match self.box_valign.as_str() {
+                    "t" | "top" => "t",
+                    "b" | "bottom" => "b",
+                    "s" | "stretch" => "s",
+                    _ => "c",
+                };
                 let opts = vec![
-                    "position \"t\"".to_string(),
-                    "hor_pos \"c\"".to_string(),
-                    "has_inner_box 1".to_string(),
-                    "inner_pos \"c\"".to_string(),
-                    "use_parbox 0".to_string(),
-                    "use_makebox 0".to_string(),
-                    "width \"100col%\"".to_string(),
+                    format!("position \"{valign}\""),
+                    format!("hor_pos \"{align}\""),
+                    format!("has_inner_box {}", if inner == "none" { 0 } else { 1 }),
+                    format!("inner_pos \"{valign}\""),
+                    format!("use_parbox {}", if inner == "parbox" { 1 } else { 0 }),
+                    format!("use_makebox {}", if inner == "minipage" { 0 } else { 1 }),
+                    format!("width \"{width}\""),
                     "special \"none\"".to_string(),
-                    "height \"1in\"".to_string(),
+                    format!("height \"{height}\""),
                     "height_special \"totalheight\"".to_string(),
-                    "thickness \"0.4pt\"".to_string(),
-                    "separation \"3pt\"".to_string(),
-                    "shadowsize \"4pt\"".to_string(),
-                    "framecolor \"black\"".to_string(),
-                    "backgroundcolor \"none\"".to_string(),
+                    format!("thickness \"{}\"", self.box_thickness.trim()),
+                    format!("separation \"{}\"", self.box_separation.trim()),
+                    format!("shadowsize \"{}\"", self.box_shadowsize.trim()),
+                    format!("framecolor \"{}\"", self.box_framecolor.trim()),
+                    format!("backgroundcolor \"{}\"", self.box_backgroundcolor.trim()),
                     "status collapsed".to_string(),
                 ];
+
                 self.append_inline(Inline::Nested(NestedInset {
                     kind: format!("Box {variant}"),
                     opts,
@@ -3658,6 +3693,128 @@ impl LatexApp {
                                 }
                             }
                         });
+                        egui::Grid::new("box_size_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("Width:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.box_width)
+                                        .desired_width(120.0)
+                                        .hint_text("100col%, 5cm"),
+                                );
+                                ui.end_row();
+                                ui.label("Height:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.box_height)
+                                        .desired_width(120.0)
+                                        .hint_text("1in, auto"),
+                                );
+                                ui.end_row();
+                                ui.label("Inner box:");
+                                egui::ComboBox::from_id_salt("box_inner_combo")
+                                    .selected_text(match self.box_inner.as_str() {
+                                        "parbox" => "Parbox",
+                                        "minipage" => "Minipage",
+                                        _ => "None",
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        for (v, label) in [
+                                            ("none", "None"),
+                                            ("parbox", "Parbox"),
+                                            ("minipage", "Minipage"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(self.box_inner == v, label)
+                                                .clicked()
+                                            {
+                                                self.box_inner = v.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("Horizontal alignment:");
+                                egui::ComboBox::from_id_salt("box_align_combo")
+                                    .selected_text(match self.box_align.as_str() {
+                                        "l" => "Left",
+                                        "r" => "Right",
+                                        _ => "Center",
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        for (v, label) in
+                                            [("l", "Left"), ("c", "Center"), ("r", "Right")]
+                                        {
+                                            if ui
+                                                .selectable_label(self.box_align == v, label)
+                                                .clicked()
+                                            {
+                                                self.box_align = v.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("Vertical alignment:");
+                                egui::ComboBox::from_id_salt("box_valign_combo")
+                                    .selected_text(match self.box_valign.as_str() {
+                                        "t" => "Top",
+                                        "b" => "Bottom",
+                                        "s" => "Stretch",
+                                        _ => "Middle",
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        for (v, label) in [
+                                            ("t", "Top"),
+                                            ("c", "Middle"),
+                                            ("b", "Bottom"),
+                                            ("s", "Stretch"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(self.box_valign == v, label)
+                                                .clicked()
+                                            {
+                                                self.box_valign = v.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("Line thickness:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.box_thickness)
+                                        .desired_width(80.0),
+                                );
+                                ui.end_row();
+                                ui.label("Separation:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.box_separation)
+                                        .desired_width(80.0),
+                                );
+                                ui.end_row();
+                                ui.label("Shadow size:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.box_shadowsize)
+                                        .desired_width(80.0),
+                                );
+                                ui.end_row();
+                                ui.label("Frame color:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.box_framecolor)
+                                        .desired_width(100.0),
+                                );
+                                ui.end_row();
+                                ui.label("Background:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.box_backgroundcolor)
+                                        .desired_width(100.0)
+                                        .hint_text("none, white, blue…"),
+                                );
+                                ui.end_row();
+                            });
+                        if self.box_kind == "Boxed" {
+                            ui.checkbox(
+                                &mut self.box_allow_page_breaks,
+                                "Allow page breaks (simple frame, page breaks)",
+                            );
+                        }
                         ui.label("Content:");
                         ui.add(
                             egui::TextEdit::multiline(&mut self.box_content)
@@ -3665,7 +3822,7 @@ impl LatexApp {
                                 .desired_width(f32::INFINITY),
                         );
                         ui.label(
-                            RichText::new("Inserts a box; Boxed exports as \\fbox{...}.")
+                            RichText::new("Inserts a box with optional size, alignment and decoration.")
                                 .small()
                                 .color(self.palette.muted),
                         );
