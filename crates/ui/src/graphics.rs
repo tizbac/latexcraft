@@ -574,6 +574,28 @@ impl LatexApp {
         }
     }
 
+    pub(crate) fn apply_picked_include(&mut self, file: OpenedFile) {
+        let mut name = file.name.clone();
+        if let Some(abs) = file.path.as_ref() {
+            if let Some(doc_dir) = self.path.as_deref().and_then(Path::parent) {
+                if let (Ok(abs), Ok(doc_dir)) = (abs.canonicalize(), doc_dir.canonicalize()) {
+                    if let Ok(rel) = abs.strip_prefix(&doc_dir) {
+                        name = rel.to_string_lossy().replace('\\', "/");
+                    } else if let Some(rel) = relative_path(&doc_dir, &abs) {
+                        name = rel;
+                    }
+                }
+            }
+        }
+        self.image_assets
+            .insert(format!("__include__:{name}"), file.bytes.clone());
+        self.backend.store_asset(&name, &file.bytes);
+        if matches!(self.dialog, Some(crate::DialogKind::Include)) {
+            self.include_name = name.clone();
+        }
+        self.status = format!("Selected include file {name}");
+    }
+
     pub(crate) fn apply_picked_image(&mut self, ctx: &egui::Context, file: OpenedFile) {
         let mut name = file.name.clone();
         if let Some(abs) = file.path.as_ref() {

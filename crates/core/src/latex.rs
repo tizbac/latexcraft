@@ -1221,7 +1221,7 @@ impl Exporter {
             "jurabib" => out.push_str("\\usepackage{jurabib}\n"),
             _ => {}
         }
-        if self.use_bibtopic {
+        if self.use_bibtopic || self.body.contains("\\begin{btSect}") {
             out.push_str("\\usepackage{bibtopic}\n");
         }
         let psep = if self.paragraph_sep.trim() == "skip" {
@@ -1849,8 +1849,37 @@ fn command_tex(cmd: &CommandInset, ex: &mut Exporter) -> String {
         }
         "bibtex" => {
             let files = cmd.unquoted("bibfiles").unwrap_or_default();
-            let style = &ex.style;
-            format!("\\bibliographystyle{{{style}}}\n\\bibliography{{{files}}}")
+            let style = cmd
+                .unquoted("options")
+                .filter(|v| !v.trim().is_empty() && v.trim() != "default")
+                .unwrap_or_else(|| ex.style.clone());
+            let btprint = cmd
+                .unquoted("btprint")
+                .unwrap_or_else(|| "btPrintCited".to_string());
+            if matches!(ex.cite_engine.trim(), "biblatex" | "biblatex-natbib") {
+                let mut out = String::new();
+                if btprint == "btPrintAll" {
+                    out.push_str("\\nocite{*}\n");
+                }
+                let opts = cmd.unquoted("biblatexopts").unwrap_or_default();
+                if opts.trim().is_empty() {
+                    out.push_str("\\printbibliography");
+                } else {
+                    out.push_str(&format!("\\printbibliography[{}]", opts.trim()));
+                }
+                out
+            } else if ex.use_bibtopic {
+                let print_cmd = match btprint.as_str() {
+                    "btPrintAll" => "btPrintAll",
+                    "btPrintNotCited" => "btPrintNotCited",
+                    _ => "btPrintCited",
+                };
+                format!(
+                    "\\bibliographystyle{{{style}}}\n\\begin{{btSect}}{{{files}}}\n\\{print_cmd}\n\\end{{btSect}}"
+                )
+            } else {
+                format!("\\bibliographystyle{{{style}}}\n\\bibliography{{{files}}}")
+            }
         }
         "nomenclature" => {
             let sym = cmd.unquoted("symbol").unwrap_or_default();

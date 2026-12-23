@@ -407,6 +407,9 @@ impl LatexApp {
                 self.ref_noprefix = false;
                 self.ref_nolink = false;
                 self.ref_filter.clear();
+                self.ref_sort = "none".to_string();
+                self.ref_group = false;
+                self.ref_in_buffer = true;
             }
             DialogKind::Citation => {
                 self.cite_key.clear();
@@ -417,12 +420,23 @@ impl LatexApp {
                 self.citation_force_upper = false;
                 self.citation_all_authors = false;
                 self.citation_filter.clear();
+                self.citation_style = "basic".to_string();
+                self.citation_pretextlist.clear();
+                self.citation_posttextlist.clear();
             }
             DialogKind::Include => {
                 self.include_name.clear();
                 self.include_kind = "include".to_string();
                 self.include_listparams.clear();
                 self.include_preview = false;
+                self.include_bypass_validation = false;
+                self.include_mark_spaces = false;
+            }
+            DialogKind::Bibtex => {
+                self.bib_files.clear();
+                self.bib_style = "plain".to_string();
+                self.bib_print = "btPrintCited".to_string();
+                self.bib_options.clear();
             }
             DialogKind::Index => self.index_term.clear(),
             DialogKind::Nomenclature => {
@@ -1037,6 +1051,18 @@ impl LatexApp {
                 if !after.is_empty() {
                     props.push(("after".into(), quote_prop(after)));
                 }
+                if !self.citation_pretextlist.trim().is_empty() {
+                    props.push((
+                        "pretextlist".into(),
+                        quote_prop(self.citation_pretextlist.trim()),
+                    ));
+                }
+                if !self.citation_posttextlist.trim().is_empty() {
+                    props.push((
+                        "posttextlist".into(),
+                        quote_prop(self.citation_posttextlist.trim()),
+                    ));
+                }
                 self.append_inline(Inline::Command(CommandInset {
                     kind: "citation".into(),
                     props,
@@ -1050,7 +1076,13 @@ impl LatexApp {
                 }
                 let latex_cmd = match self.include_kind.as_str() {
                     "input" => "input",
-                    "verbatiminput" => "verbatiminput",
+                    "verbatiminput" => {
+                        if self.include_mark_spaces {
+                            "verbatiminput*"
+                        } else {
+                            "verbatiminput"
+                        }
+                    }
                     "verbatiminput*" => "verbatiminput*",
                     "lstinputlisting" => "lstinputlisting",
                     _ => "include",
@@ -1077,6 +1109,35 @@ impl LatexApp {
                     _ => "Include",
                 };
                 self.status = format!("{label} {name} inserted");
+            }
+            DialogKind::Bibtex => {
+                let files = self.bib_files.trim().to_string();
+                if files.is_empty() {
+                    return;
+                }
+                let print = match self.bib_print.as_str() {
+                    "btPrintAll" | "btPrintNotCited" | "bibbysection" => self.bib_print.as_str(),
+                    _ => "btPrintCited",
+                };
+                self.append_inline(Inline::Command(CommandInset {
+                    kind: "bibtex".into(),
+                    props: vec![
+                        ("LatexCommand".into(), "bibtex".into()),
+                        ("btprint".into(), quote_prop(print)),
+                        ("bibfiles".into(), quote_prop(&files)),
+                        (
+                            "options".into(),
+                            quote_prop(if self.bib_style.trim().is_empty() {
+                                "plain"
+                            } else {
+                                self.bib_style.trim()
+                            }),
+                        ),
+                        ("encoding".into(), "\"default\"".into()),
+                        ("biblatexopts".into(), quote_prop(self.bib_options.trim())),
+                    ],
+                }));
+                self.status = format!("Bibliography {files} inserted");
             }
             DialogKind::Index => {
                 let term = self.index_term.trim().to_string();
@@ -2118,6 +2179,7 @@ impl LatexApp {
             DialogKind::Preview => "Insert Preview",
             DialogKind::Listings => "Insert Program Listing",
             DialogKind::External => "Insert External Material",
+            DialogKind::Bibtex => "Insert Bibliography",
             DialogKind::Symbols => "Symbols",
             DialogKind::Space => "Insert Space",
             DialogKind::Box => "Insert Box",
@@ -3300,6 +3362,19 @@ impl LatexApp {
                                 .on_hover_text("Do not output the part of the label before ':'");
                             ui.checkbox(&mut self.ref_nolink, "No Hyperlink");
                         });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Sort:");
+                            for (value, label) in [("none", "Document order"), ("alpha", "Alphabetical")] {
+                                if ui
+                                    .selectable_label(self.ref_sort == value, label)
+                                    .clicked()
+                                {
+                                    self.ref_sort = value.to_string();
+                                }
+                            }
+                            ui.checkbox(&mut self.ref_group, "Group by prefix");
+                            ui.checkbox(&mut self.ref_in_buffer, "In buffer only");
+                        });
                         ui.horizontal(|ui| {
                             ui.label("Filter:");
                             ui.add(
@@ -3321,16 +3396,54 @@ impl LatexApp {
                         });
                         let labels = self.document_labels();
                         let filter = self.ref_filter.trim().to_lowercase();
-                        let filtered: Vec<String> = labels
+                        let mut filtered: Vec<String> = labels
                             .into_iter()
                             .filter(|l| filter.is_empty() || l.to_lowercase().contains(&filter))
                             .collect();
+                        if self.ref_sort == "alpha" {
+                            filtered.sort_by_key(|l| l.to_lowercase());
+                        }
                         if filtered.is_empty() {
                             ui.label(
                                 RichText::new("No matching labels. Insert a Label first or clear the filter.")
                                     .small()
                                     .color(self.palette.muted),
                             );
+                        } else if self.ref_group {
+                            let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+                            for name in filtered {
+                                let prefix = name
+                                    .split_once(':')
+                                    .map(|(p, _)| p.to_string())
+                                    .unwrap_or_default();
+                                if let Some((_, list)) = groups.iter_mut().find(|(g, _)| *g == prefix) {
+                                    list.push(name);
+                                } else {
+                                    groups.push((prefix, vec![name]));
+                                }
+                            }
+                            ui.label(format!(
+                                "Available Labels by prefix ({len}):",
+                                len = groups.iter().map(|(_, l)| l.len()).sum::<usize>()
+                            ));
+                            egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                                for (prefix, list) in groups {
+                                    let title = if prefix.is_empty() {
+                                        "(no prefix)".to_string()
+                                    } else {
+                                        format!("{prefix}:")
+                                    };
+                                    ui.label(RichText::new(title).strong().small());
+                                    for name in list {
+                                        if ui
+                                            .selectable_label(self.ref_name == name, &name)
+                                            .clicked()
+                                        {
+                                            self.ref_name = name;
+                                        }
+                                    }
+                                }
+                            });
                         } else {
                             ui.label(format!("Available Labels ({}):", filtered.len()));
                             egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
@@ -3403,6 +3516,20 @@ impl LatexApp {
                                 egui::TextEdit::singleline(&mut self.citation_after)
                                     .desired_width(120.0)
                                     .hint_text("e.g. p. 42"),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Pre-text list:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.citation_pretextlist)
+                                    .desired_width(110.0)
+                                    .hint_text("key1:text, key2:text"),
+                            );
+                            ui.label("Post-text list:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.citation_posttextlist)
+                                    .desired_width(110.0)
+                                    .hint_text("key1:text, key2:text"),
                             );
                         });
                         ui.horizontal_wrapped(|ui| {
@@ -3528,12 +3655,41 @@ impl LatexApp {
                                 }
                             }
                         });
-                        ui.label("Filename to include (relative to the document):");
+                        ui.horizontal(|ui| {
+                            ui.label("Filename to include (relative to the document):");
+                            if ui.button("Browse…").clicked() {
+                                self.backend.request_include_file(ctx);
+                            }
+                            if ui.button("Edit Externally").clicked() {
+                                let name = self.include_name.trim().to_string();
+                                if name.is_empty() {
+                                    self.status = "No include file selected".to_string();
+                                } else {
+                                    let path = self
+                                        .path
+                                        .as_deref()
+                                        .and_then(std::path::Path::parent)
+                                        .map(|dir| dir.join(&name))
+                                        .unwrap_or_else(|| std::path::PathBuf::from(&name));
+                                    let path_str = path.to_string_lossy().to_string();
+                                    self.backend.open_external_path(&path_str);
+                                    self.status = format!("Opened {path_str} externally");
+                                }
+                            }
+                        });
                         ui.add(
                             egui::TextEdit::singleline(&mut self.include_name)
                                 .desired_width(f32::INFINITY)
                                 .hint_text("chapter1.tex"),
                         );
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .checkbox(&mut self.include_bypass_validation, "Bypass validation")
+                                .changed()
+                            {}
+                            ui.checkbox(&mut self.include_mark_spaces, "Mark spaces in output")
+                                .on_hover_text("Use verbatiminput* for verbatim input");
+                        });
                         if self.include_kind == "lstinputlisting" {
                             ui.label("Listing parameters (optional):");
                             ui.add(
@@ -4692,6 +4848,61 @@ impl LatexApp {
                         });
                         ui.horizontal(|ui| {
                             if ui.button("Close").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Bibtex => {
+                        ui.label("Bibliography database(s) (comma separated, without .bib):");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.bib_files)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("refs, other"),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label("BibTeX style:");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.bib_style)
+                                    .desired_width(140.0)
+                                    .hint_text("plain, alpha, unsrt…"),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Print:");
+                            egui::ComboBox::from_id_salt("bib_print_combo")
+                                .selected_text(match self.bib_print.as_str() {
+                                    "btPrintAll" => "All entries",
+                                    "btPrintNotCited" => "Not cited entries",
+                                    "bibbysection" => "By section (biblatex)",
+                                    _ => "Cited entries",
+                                })
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in [
+                                        ("btPrintCited", "Cited entries"),
+                                        ("btPrintAll", "All entries"),
+                                        ("btPrintNotCited", "Not cited entries"),
+                                        ("bibbysection", "By section (biblatex)"),
+                                    ] {
+                                        if ui
+                                            .selectable_label(self.bib_print == value, label)
+                                            .clicked()
+                                        {
+                                            self.bib_print = value.to_string();
+                                        }
+                                    }
+                                });
+                        });
+                        ui.label("biblatex options:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.bib_options)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("heading=bibintoc, …"),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
                                 actions.push(Action::CloseDialog);
                             }
                         });

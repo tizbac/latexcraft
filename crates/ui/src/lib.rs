@@ -98,6 +98,14 @@ pub trait Platform {
     fn poll_image(&mut self) -> Option<OpenedFile> {
         None
     }
+    /// Ask the user for a file to include; arrives through [`Platform::poll_include_file`].
+    fn request_include_file(&mut self, _ctx: &egui::Context) {}
+    /// Take an include file chosen for the include dialog.
+    fn poll_include_file(&mut self) -> Option<OpenedFile> {
+        None
+    }
+    /// Open a document asset in an external application (desktop only).
+    fn open_external_path(&mut self, _path: &str) {}
 }
 
 /// The action waiting for the user to save/discard unsaved changes.
@@ -156,6 +164,7 @@ pub enum DialogKind {
     Listings,
     External,
     Symbols,
+    Bibtex,
     UnsavedChanges {
         action: UnsavedAction,
     },
@@ -326,6 +335,9 @@ pub struct LatexApp {
     pub ref_noprefix: bool,
     pub ref_nolink: bool,
     pub ref_filter: String,
+    pub ref_sort: String,
+    pub ref_group: bool,
+    pub ref_in_buffer: bool,
     pub cite_key: String,
     pub citation_command: String,
     pub citation_before: String,
@@ -334,10 +346,19 @@ pub struct LatexApp {
     pub citation_force_upper: bool,
     pub citation_all_authors: bool,
     pub citation_filter: String,
+    pub citation_style: String,
+    pub citation_pretextlist: String,
+    pub citation_posttextlist: String,
     pub include_name: String,
     pub include_kind: String,
     pub include_listparams: String,
     pub include_preview: bool,
+    pub include_bypass_validation: bool,
+    pub include_mark_spaces: bool,
+    pub bib_files: String,
+    pub bib_style: String,
+    pub bib_print: String,
+    pub bib_options: String,
     pub index_term: String,
     pub nomencl_symbol: String,
     pub nomencl_description: String,
@@ -558,6 +579,9 @@ impl LatexApp {
             ref_noprefix: false,
             ref_nolink: false,
             ref_filter: String::new(),
+            ref_sort: "none".to_string(),
+            ref_group: false,
+            ref_in_buffer: true,
             cite_key: String::new(),
             citation_command: "cite".to_string(),
             citation_before: String::new(),
@@ -566,10 +590,19 @@ impl LatexApp {
             citation_force_upper: false,
             citation_all_authors: false,
             citation_filter: String::new(),
+            citation_style: "basic".to_string(),
+            citation_pretextlist: String::new(),
+            citation_posttextlist: String::new(),
             include_name: String::new(),
             include_kind: "include".to_string(),
             include_listparams: String::new(),
             include_preview: false,
+            include_bypass_validation: false,
+            include_mark_spaces: false,
+            bib_files: String::new(),
+            bib_style: "plain".to_string(),
+            bib_print: "btPrintCited".to_string(),
+            bib_options: String::new(),
             index_term: String::new(),
             nomencl_symbol: String::new(),
             nomencl_description: String::new(),
@@ -1800,6 +1833,9 @@ impl eframe::App for LatexApp {
         if let Some(file) = self.backend.poll_image() {
             self.apply_picked_image(ctx, file);
         }
+        if let Some(file) = self.backend.poll_include_file() {
+            self.apply_picked_include(file);
+        }
         if self.backend.take_save_request() {
             let _ = self.save_current();
         }
@@ -2286,6 +2322,13 @@ impl LatexApp {
                                 "External Material…",
                                 "",
                                 Action::OpenDialog(DialogKind::External),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Bibliography (BibTeX/biblatex)…",
+                                "",
+                                Action::OpenDialog(DialogKind::Bibtex),
                             );
                             Self::menu_item(
                                 ui,

@@ -17,6 +17,7 @@ use latexcraft_ui::{LatexApp, OpenedFile, Platform, SaveFormat};
 struct NativePlatform {
     opened: VecDeque<OpenedFile>,
     images: VecDeque<OpenedFile>,
+    includes: VecDeque<OpenedFile>,
 }
 
 impl NativePlatform {
@@ -24,6 +25,7 @@ impl NativePlatform {
         Self {
             opened: VecDeque::new(),
             images: VecDeque::new(),
+            includes: VecDeque::new(),
         }
     }
 }
@@ -85,6 +87,45 @@ impl Platform for NativePlatform {
 
     fn poll_image(&mut self) -> Option<OpenedFile> {
         self.images.pop_front()
+    }
+
+    fn request_include_file(&mut self, _ctx: &eframe::egui::Context) {
+        let picked = rfd::FileDialog::new()
+            .add_filter("LaTeX / LaTeXCraft / text", &["tex", "lyx", "txt", "bib", "sty", "cls"])
+            .add_filter("All files", &["*"])
+            .pick_file();
+        if let Some(path) = picked {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("include.tex")
+                .to_string();
+            match std::fs::read(&path) {
+                Ok(bytes) => self.includes.push_back(OpenedFile {
+                    name,
+                    bytes,
+                    path: Some(path),
+                }),
+                Err(e) => log::error!("include {}: {e}", path.display()),
+            }
+        }
+    }
+
+    fn poll_include_file(&mut self) -> Option<OpenedFile> {
+        self.includes.pop_front()
+    }
+
+    fn open_external_path(&mut self, path: &str) {
+        #[cfg(target_os = "linux")]
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(path).spawn();
+        #[cfg(target_os = "windows")]
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", path])
+            .spawn();
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        let _ = path;
     }
 
     fn save_as(

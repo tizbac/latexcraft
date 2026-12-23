@@ -932,3 +932,40 @@ fn box_size_color_and_alignment_exports() {
         "{tex}"
     );
 }
+
+#[test]
+fn bibliography_inset_exports_bibtex_and_biblatex() {
+    let mut doc = Document::new();
+    doc.blocks[0].runs.clear();
+    doc.blocks[0].runs.push(Inline::Command(CommandInset {
+        kind: "bibtex".into(),
+        props: vec![
+            ("LatexCommand".into(), "bibtex".into()),
+            ("btprint".into(), "\"btPrintCited\"".into()),
+            ("bibfiles".into(), "\"refs,more\"".into()),
+            ("options".into(), "\"alpha\"".into()),
+            ("encoding".into(), "\"default\"".into()),
+        ],
+    }));
+    let tex = export_latex(&doc);
+    assert!(tex.contains("\\bibliographystyle{alpha}"), "{tex}");
+    assert!(tex.contains("\\bibliography{refs,more}"), "{tex}");
+    doc.header.set("cite_engine", "biblatex");
+    doc.blocks[0].runs.clear();
+    doc.blocks[0].runs.push(Inline::Command(CommandInset {
+        kind: "bibtex".into(),
+        props: vec![
+            ("LatexCommand".into(), "bibtex".into()),
+            ("btprint".into(), "\"btPrintAll\"".into()),
+            ("bibfiles".into(), "\"refs\"".into()),
+            ("biblatexopts".into(), "\"heading=bibintoc\"".into()),
+        ],
+    }));
+    let tex = export_latex(&doc);
+    assert!(tex.contains("\\usepackage{biblatex}"), "{tex}");
+    assert!(tex.contains("\\nocite{*}"), "{tex}");
+    assert!(
+        tex.contains("\\printbibliography[heading=bibintoc]"),
+        "{tex}"
+    );
+}
