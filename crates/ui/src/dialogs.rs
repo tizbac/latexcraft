@@ -1,12 +1,132 @@
 //! Modal-style dialogs for inserting LyX constructs, document settings and help.
 
-use crate::{Action, DialogKind, LatexApp};
+use crate::{Action, DialogKind, GraphicsTarget, LatexApp};
 use eframe::egui;
 use egui::{Align2, RichText};
 use latexcraft_core::{
-    Block, CommandInset, Document, Engine, GraphicsInset, Inline, NestedInset, Table,
+    Block, CharFmt, CommandInset, Document, Engine, GraphicsInset, Inline, NestedInset, Table,
     quote_if_needed, quote_prop,
 };
+
+fn collect_command_values(blocks: &[Block], kind: &str, key: &str, out: &mut Vec<String>) {
+    for b in blocks {
+        for run in &b.runs {
+            match run {
+                Inline::Command(c) if c.kind == kind => {
+                    if let Some(v) = c.unquoted(key) {
+                        let v = v.trim().to_string();
+                        if !v.is_empty() && !out.contains(&v) {
+                            out.push(v);
+                        }
+                    }
+                }
+                Inline::Nested(n) => collect_command_values(&n.blocks, kind, key, out),
+                Inline::Tabular { table } => {
+                    for row in &table.rows {
+                        for cell in row {
+                            collect_command_values(&cell.blocks, kind, key, out);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        collect_command_values(&b.deeper, kind, key, out);
+    }
+}
+
+fn bib_keys_from_bytes(bytes: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut keys = Vec::new();
+    for line in text.lines() {
+        let t = line.trim_start();
+        if !t.starts_with('@') {
+            continue;
+        }
+        let rest = &t[1..];
+        let Some(open) = rest.find(|c: char| c == '{' || c == '(') else {
+            continue;
+        };
+        let ty = rest[..open].trim().to_ascii_lowercase();
+        if matches!(ty.as_str(), "string" | "comment" | "preamble") {
+            continue;
+        }
+        let after = &rest[open + 1..];
+        let key: String = after
+            .chars()
+            .take_while(|c| *c != ',' && *c != '}' && *c != ')' && !c.is_whitespace())
+            .collect();
+        if !key.is_empty() && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// Reset the graphics dialog to LyX's defaults for a new inset.
+pub(crate) fn open_graphics_new(app: &mut LatexApp) {
+    app.graphics_target = None;
+    app.graphics_name.clear();
+    app.graphics_scale = "100".to_string();
+    app.graphics_width.clear();
+    app.graphics_height.clear();
+    app.graphics_keep_aspect = false;
+    app.graphics_rotate = "0".to_string();
+    app.graphics_origin = "center".to_string();
+    app.graphics_clip = false;
+    app.graphics_draft = false;
+    app.graphics_bbox = [
+        "0bp".to_string(),
+        "0bp".to_string(),
+        "0bp".to_string(),
+        "0bp".to_string(),
+    ];
+    app.graphics_special.clear();
+    app.graphics_group.clear();
+    app.graphics_lyxscale = "100".to_string();
+    app.graphics_tab = 0;
+}
+
+/// Load an existing inset's LyX options into the graphics dialog fields.
+pub(crate) fn open_graphics_fields(
+    app: &mut LatexApp,
+    g: &GraphicsInset,
+    target: Option<GraphicsTarget>,
+    _filename: Option<&GraphicsInset>,
+) {
+    open_graphics_new(app);
+    app.graphics_target = target;
+    app.graphics_name = g.filename().unwrap_or_default();
+    app.graphics_scale = trim_number(g.scale_percent());
+    app.graphics_width = g.width().unwrap_or_default();
+    app.graphics_height = g.height().unwrap_or_default();
+    app.graphics_keep_aspect = g.keep_aspect_ratio();
+    app.graphics_rotate = trim_number(g.rotate_angle());
+    app.graphics_origin = g.rotate_origin();
+    app.graphics_clip = g.clip();
+    app.graphics_draft = g.draft();
+    if let Some(bb) = g.bounding_box() {
+        app.graphics_bbox = crate::graphics::parse_bbox(&bb);
+    }
+    app.graphics_special = g.special().unwrap_or_default();
+    app.graphics_group = g.group_id().unwrap_or_default();
+    app.graphics_lyxscale = g.option("lyxscale").unwrap_or_else(|| "100".to_string());
+}
+
+fn trim_number(value: f32) -> String {
+    if (value.fract()).abs() < 0.001 {
+        format!("{}", value as i64)
+    } else {
+        let mut s = format!("{value:.3}");
+        while s.contains('.') && s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+        s
+    }
+}
 
 impl LatexApp {
     pub(crate) fn open_dialog(&mut self, kind: DialogKind) {
@@ -28,18 +148,55 @@ impl LatexApp {
                     .map(|s| crate::math_render::clean_source(&s))
                     .unwrap_or_default();
             }
-            DialogKind::Graphics => {
-                self.graphics_name.clear();
-                self.graphics_scale = "100".to_string();
-            }
+            DialogKind::Graphics => open_graphics_new(self),
             DialogKind::Link => {
                 self.link_url.clear();
                 self.link_text.clear();
             }
             DialogKind::Label => self.label_name.clear(),
-            DialogKind::Reference => self.ref_name.clear(),
-            DialogKind::Citation => self.cite_key.clear(),
-            DialogKind::Include => self.include_name.clear(),
+            DialogKind::Reference => {
+                self.ref_name.clear();
+                self.ref_format = "ref".to_string();
+            }
+            DialogKind::Citation => {
+                self.cite_key.clear();
+                self.citation_command = "cite".to_string();
+                self.citation_after.clear();
+            }
+            DialogKind::Include => {
+                self.include_name.clear();
+                self.include_kind = "include".to_string();
+            }
+            DialogKind::Index => self.index_term.clear(),
+            DialogKind::Nomenclature => {
+                self.nomencl_symbol.clear();
+                self.nomencl_description.clear();
+            }
+            DialogKind::Space => {
+                self.space_kind = "~".to_string();
+                self.space_length = "1em".to_string();
+            }
+            DialogKind::Box => {
+                self.box_kind = "Frameless".to_string();
+                self.box_content.clear();
+            }
+            DialogKind::Float => {
+                self.float_kind = "figure".to_string();
+                self.float_caption.clear();
+                self.float_content.clear();
+            }
+            DialogKind::TextProperties => {
+                let fmt = self.current_char_fmt();
+                self.text_family = fmt.family.clone();
+                self.text_series = fmt.series.clone();
+                self.text_shape = fmt.shape.clone();
+                self.text_size = fmt.size.clone();
+                self.text_color = fmt.color.clone();
+                self.text_emph = fmt.emph;
+                self.text_noun = fmt.noun;
+                self.text_underline = fmt.underline();
+                self.text_strikeout = fmt.strikeout;
+            }
             DialogKind::Note { .. } => self.note_text.clear(),
             DialogKind::TexCode => self.tex_code.clear(),
             DialogKind::DocumentSettings => {
@@ -48,6 +205,42 @@ impl LatexApp {
                 self.settings_paper = self.doc.header.paper_size();
                 self.settings_font = self.doc.header.font_size();
                 self.settings_preamble = self.doc.header.preamble().unwrap_or_default();
+                self.settings_tab = 0;
+                self.settings_orientation = self
+                    .doc
+                    .header
+                    .get("paperorientation")
+                    .unwrap_or_else(|| "portrait".to_string());
+                self.settings_spacing = self
+                    .doc
+                    .header
+                    .get("spacing")
+                    .unwrap_or_else(|| "single".to_string());
+                self.settings_use_geometry = self.doc.header.use_geometry();
+                self.settings_margin_left = self
+                    .doc
+                    .header
+                    .get("leftmargin")
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or_else(|| "2.5cm".to_string());
+                self.settings_margin_top = self
+                    .doc
+                    .header
+                    .get("topmargin")
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or_else(|| "2cm".to_string());
+                self.settings_margin_right = self
+                    .doc
+                    .header
+                    .get("rightmargin")
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or_else(|| "3cm".to_string());
+                self.settings_margin_bottom = self
+                    .doc
+                    .header
+                    .get("bottommargin")
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or_else(|| "2.5cm".to_string());
             }
             _ => {}
         }
@@ -118,27 +311,83 @@ impl LatexApp {
                 }
             }
             DialogKind::Table => {
-                let table = Table::new(self.table_rows.max(1), self.table_cols.max(1));
+                let mut table = Table::new(self.table_rows.max(1), self.table_cols.max(1));
+                for c in 0..table.cols() {
+                    table.set_column_alignment(c, &self.table_align);
+                }
+                table.sync_tags();
                 self.append_inline(Inline::Tabular { table });
                 self.status = "Table inserted".to_string();
             }
             DialogKind::Graphics => {
-                let name = self.graphics_name.trim().to_string();
-                if name.is_empty() {
+                let Some(g) = self.graphics_from_fields() else {
+                    return;
+                };
+                let name = g.filename().unwrap_or_default();
+                if name.trim().is_empty() {
                     return;
                 }
-                let mut options = vec![format!("filename {}", quote_if_needed(&name))];
-                if let Ok(scale) = self.graphics_scale.trim().parse::<f32>()
-                    && (scale - 100.0).abs() > 0.01
-                {
-                    if (scale.fract()).abs() < 0.001 {
-                        options.push(format!("scale {}", scale as i64));
-                    } else {
-                        options.push(format!("scale {scale}"));
+                if let Some(target) = self.graphics_target.take() {
+                    self.push_undo();
+                    if let Some(b) = self.formula_block_mut(&target.path, target.cell)
+                        && let Some(slot) = b.runs.get_mut(target.index)
+                    {
+                        *slot = Inline::Graphics(g);
                     }
+                    if let Some(top) = self.block(&target.path).cloned() {
+                        let text = crate::editor::ui_text(&top);
+                        self.edit_buf.insert(target.path.clone(), text);
+                    }
+                    self.dirty = true;
+                    self.status = format!("Graphics {name} updated");
+                } else if let Some(cell) = self.selected_cell {
+                    let path = self.selected.clone().unwrap_or_else(|| vec![0]);
+                    let is_table = self.block(&path).is_some_and(|b| {
+                        b.runs.iter().any(|r| matches!(r, Inline::Tabular { .. }))
+                    });
+                    if is_table {
+                        self.push_undo();
+                        if let Some(b) = self.formula_block_mut(&path, Some(cell)) {
+                            b.runs.push(Inline::Graphics(g));
+                        }
+                        if let Some(top) = self.block(&path).cloned() {
+                            let text = crate::editor::ui_text(&top);
+                            self.edit_buf.insert(path, text);
+                        }
+                        self.dirty = true;
+                        self.status = format!("Graphics {name} inserted in table");
+                    } else {
+                        self.append_inline(Inline::Graphics(g));
+                        self.status = format!("Graphics {name} inserted");
+                    }
+                } else {
+                    // A table block must stay a single Tabular inset; insert the graphic in a
+                    // fresh paragraph right after it, as LyX does for a block-level inset.
+                    let is_table_only = self
+                        .selected
+                        .as_deref()
+                        .and_then(|p| self.block(p))
+                        .is_some_and(|b| {
+                            b.runs.iter().all(|r| match r {
+                                Inline::Tabular { .. } => true,
+                                Inline::Text { text, .. } => text.trim().is_empty(),
+                                _ => false,
+                            }) && b.runs.iter().any(|r| matches!(r, Inline::Tabular { .. }))
+                        });
+                    if is_table_only {
+                        let pos = self.selected.clone().unwrap_or_else(|| vec![0]);
+                        self.push_undo();
+                        let mut block = Block::new("Standard");
+                        block.runs.push(Inline::Graphics(g));
+                        insert_after_public(&mut self.doc.blocks, &pos, block);
+                        self.selected = Some(next_after_public(&pos, &self.doc.blocks));
+                        self.dirty = true;
+                        self.rebuild_cache();
+                    } else {
+                        self.append_inline(Inline::Graphics(g));
+                    }
+                    self.status = format!("Graphics {name} inserted");
                 }
-                self.append_inline(Inline::Graphics(GraphicsInset { options }));
-                self.status = format!("Graphics {name} inserted");
             }
             DialogKind::Link => {
                 let target = self.link_url.trim().to_string();
@@ -195,45 +444,205 @@ impl LatexApp {
                 if name.is_empty() {
                     return;
                 }
+                let format = match self.ref_format.as_str() {
+                    "pageref" | "eqref" | "nameref" | "vref" | "prettyref" => {
+                        self.ref_format.clone()
+                    }
+                    _ => "ref".to_string(),
+                };
                 self.append_inline(Inline::Command(CommandInset {
                     kind: "ref".into(),
                     props: vec![
-                        ("LatexCommand".into(), "ref".into()),
+                        ("LatexCommand".into(), format.clone()),
                         ("reference".into(), quote_prop(&name)),
                         ("nolink".into(), "\"false\"".into()),
                     ],
                 }));
-                self.status = format!("Reference to {name} inserted");
+                self.status = format!("Reference ({format}) to {name} inserted");
             }
             DialogKind::Citation => {
                 let key = self.cite_key.trim().to_string();
                 if key.is_empty() {
                     return;
                 }
+                let command = match self.citation_command.as_str() {
+                    "citep" | "citet" | "citealt" | "citealp" | "citeauthor" | "citeyear"
+                    | "citeyearpar" => self.citation_command.clone(),
+                    _ => "cite".to_string(),
+                };
+                let mut props = vec![
+                    ("LatexCommand".into(), command.clone()),
+                    ("key".into(), quote_prop(&key)),
+                    ("literal".into(), "\"false\"".into()),
+                ];
+                let after = self.citation_after.trim();
+                if !after.is_empty() {
+                    props.push(("after".into(), quote_prop(after)));
+                }
                 self.append_inline(Inline::Command(CommandInset {
                     kind: "citation".into(),
-                    props: vec![
-                        ("LatexCommand".into(), "cite".into()),
-                        ("key".into(), quote_prop(&key)),
-                        ("literal".into(), "\"false\"".into()),
-                    ],
+                    props,
                 }));
-                self.status = format!("Citation {key} inserted");
+                self.status = format!("Citation ({command}) {key} inserted");
             }
             DialogKind::Include => {
                 let name = self.include_name.trim().to_string();
                 if name.is_empty() {
                     return;
                 }
+                let latex_cmd = if self.include_kind == "input" {
+                    "input"
+                } else {
+                    "include"
+                };
                 self.append_inline(Inline::Command(CommandInset {
                     kind: "include".into(),
                     props: vec![
-                        ("LatexCommand".into(), "include".into()),
+                        ("LatexCommand".into(), latex_cmd.into()),
                         ("filename".into(), quote_prop(&name)),
                         ("literal".into(), "\"true\"".into()),
                     ],
                 }));
-                self.status = format!("Include {name} inserted");
+                self.status = format!(
+                    "{} {name} inserted",
+                    if latex_cmd == "input" {
+                        "Input"
+                    } else {
+                        "Include"
+                    }
+                );
+            }
+            DialogKind::Index => {
+                let term = self.index_term.trim().to_string();
+                if term.is_empty() {
+                    return;
+                }
+                let mut b = Block::new("Plain Layout");
+                b.set_plain_text(&term);
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: "Index idx".into(),
+                    opts: vec![
+                        "range none".into(),
+                        "pageformat default".into(),
+                        "status collapsed".into(),
+                    ],
+                    blocks: vec![b],
+                    raw_body: Vec::new(),
+                }));
+                self.status = format!("Index entry {term} inserted");
+            }
+            DialogKind::Nomenclature => {
+                let symbol = self.nomencl_symbol.trim().to_string();
+                let desc = self.nomencl_description.trim().to_string();
+                if symbol.is_empty() && desc.is_empty() {
+                    return;
+                }
+                self.append_inline(Inline::Command(CommandInset {
+                    kind: "nomenclature".into(),
+                    props: vec![
+                        ("LatexCommand".into(), "nomenclature".into()),
+                        ("symbol".into(), quote_prop(&symbol)),
+                        ("description".into(), quote_prop(&desc)),
+                    ],
+                }));
+                self.status = "Nomenclature entry inserted".to_string();
+            }
+            DialogKind::Space => {
+                let kind = self.space_kind.clone();
+                let length = if kind.contains("hspace") {
+                    let l = self.space_length.trim();
+                    Some(if l.is_empty() {
+                        "1em".to_string()
+                    } else {
+                        l.to_string()
+                    })
+                } else {
+                    None
+                };
+                self.append_inline(Inline::Space {
+                    kind,
+                    length,
+                    fmt: CharFmt::default(),
+                });
+                self.status = "Space inserted".to_string();
+            }
+            DialogKind::Box => {
+                let content = self.box_content.clone();
+                let variant = match self.box_kind.as_str() {
+                    "Boxed" | "Shaded" | "Simple" => self.box_kind.clone(),
+                    _ => "Frameless".to_string(),
+                };
+                let mut b = Block::new("Plain Layout");
+                if !content.is_empty() {
+                    b.set_plain_text(&content);
+                }
+                let opts = vec![
+                    "position \"t\"".to_string(),
+                    "hor_pos \"c\"".to_string(),
+                    "has_inner_box 1".to_string(),
+                    "inner_pos \"c\"".to_string(),
+                    "use_parbox 0".to_string(),
+                    "use_makebox 0".to_string(),
+                    "width \"100col%\"".to_string(),
+                    "special \"none\"".to_string(),
+                    "height \"1in\"".to_string(),
+                    "height_special \"totalheight\"".to_string(),
+                    "thickness \"0.4pt\"".to_string(),
+                    "separation \"3pt\"".to_string(),
+                    "shadowsize \"4pt\"".to_string(),
+                    "framecolor \"black\"".to_string(),
+                    "backgroundcolor \"none\"".to_string(),
+                    "status collapsed".to_string(),
+                ];
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: format!("Box {variant}"),
+                    opts,
+                    blocks: vec![b],
+                    raw_body: Vec::new(),
+                }));
+                self.status = "Box inserted".to_string();
+            }
+            DialogKind::Float => {
+                let env = if self.float_kind == "table" {
+                    "table"
+                } else {
+                    "figure"
+                };
+                let mut blocks = Vec::new();
+                if !self.float_content.trim().is_empty() {
+                    let mut b = Block::new("Plain Layout");
+                    b.set_plain_text(self.float_content.trim());
+                    blocks.push(b);
+                }
+                if !self.float_caption.trim().is_empty() {
+                    let mut cap_content = Block::new("Plain Layout");
+                    cap_content.set_plain_text(self.float_caption.trim());
+                    let caption = NestedInset {
+                        kind: "Caption Standard".into(),
+                        opts: Vec::new(),
+                        blocks: vec![cap_content],
+                        raw_body: Vec::new(),
+                    };
+                    let mut cap_block = Block::new("Plain Layout");
+                    cap_block.runs.push(Inline::Nested(caption));
+                    blocks.push(cap_block);
+                }
+                if blocks.is_empty() {
+                    blocks.push(Block::new("Plain Layout"));
+                }
+                self.append_inline(Inline::Nested(NestedInset {
+                    kind: format!("Float {env}"),
+                    opts: vec![
+                        "placement document".into(),
+                        "alignment document".into(),
+                        "wide false".into(),
+                        "sideways false".into(),
+                        "status open".into(),
+                    ],
+                    blocks,
+                    raw_body: Vec::new(),
+                }));
+                self.status = format!("Float {env} inserted");
             }
             DialogKind::Note { kind } => {
                 let text = self.note_text.clone();
@@ -276,6 +685,32 @@ impl LatexApp {
                 }));
                 self.status = "TeX code inserted".to_string();
             }
+            DialogKind::TextProperties => {
+                let mut fmt = CharFmt::default();
+                fmt.family = match self.text_family.as_str() {
+                    "roman" | "sans" | "typewriter" => self.text_family.clone(),
+                    _ => "default".to_string(),
+                };
+                fmt.series = match self.text_series.as_str() {
+                    "bold" => "bold".to_string(),
+                    _ => "default".to_string(),
+                };
+                fmt.shape = match self.text_shape.as_str() {
+                    "italic" | "slanted" | "smallcaps" | "up" => self.text_shape.clone(),
+                    _ => "default".to_string(),
+                };
+                fmt.size = match self.text_size.as_str() {
+                    "tiny" | "scriptsize" | "footnotesize" | "small" | "normal" | "large"
+                    | "larger" | "largest" | "huge" | "giant" => self.text_size.clone(),
+                    _ => "default".to_string(),
+                };
+                fmt.color = self.text_color.trim().to_string();
+                fmt.emph = self.text_emph;
+                fmt.noun = self.text_noun;
+                fmt.bar = if self.text_underline { "under" } else { "no" }.to_string();
+                fmt.strikeout = self.text_strikeout;
+                self.apply_char_fmt(&fmt);
+            }
             DialogKind::DocumentSettings => {
                 let class = self.settings_class.trim().to_string();
                 let lang = self.settings_language.trim().to_string();
@@ -300,12 +735,168 @@ impl LatexApp {
                     if font.is_empty() { "default" } else { &font },
                 );
                 self.doc.header.set_preamble(&preamble);
+                let orientation = if self.settings_orientation == "landscape" {
+                    "landscape"
+                } else {
+                    "portrait"
+                };
+                self.doc.header.set("paperorientation", orientation);
+                let spacing = match self.settings_spacing.as_str() {
+                    "onehalf" | "double" => self.settings_spacing.as_str(),
+                    _ => "single",
+                };
+                self.doc.header.set("spacing", spacing);
+                self.doc.header.set(
+                    "use_geometry",
+                    if self.settings_use_geometry {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                );
+                if self.settings_use_geometry {
+                    for (key, value) in [
+                        ("leftmargin", self.settings_margin_left.trim()),
+                        ("topmargin", self.settings_margin_top.trim()),
+                        ("rightmargin", self.settings_margin_right.trim()),
+                        ("bottommargin", self.settings_margin_bottom.trim()),
+                    ] {
+                        if value.is_empty() {
+                            self.doc.header.remove(key);
+                        } else {
+                            self.doc.header.set(key, value);
+                        }
+                    }
+                } else {
+                    for key in ["leftmargin", "topmargin", "rightmargin", "bottommargin"] {
+                        self.doc.header.remove(key);
+                    }
+                }
                 self.engine = engine;
                 self.dirty = true;
                 self.status = "Document settings updated".to_string();
             }
             _ => {}
         }
+    }
+
+    /// Build a LyX Graphics inset from the graphics dialog fields. Unknown options on an
+    /// edited inset are preserved by merging into the original option list.
+    pub(crate) fn graphics_from_fields(&self) -> Option<GraphicsInset> {
+        let name = self.graphics_name.trim().to_string();
+        let mut g = if let Some(target) = &self.graphics_target {
+            self.formula_block(&target.path, target.cell)
+                .and_then(|b| b.runs.get(target.index))
+                .and_then(|r| match r {
+                    Inline::Graphics(existing) => Some(existing.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| GraphicsInset::new(&name))
+        } else {
+            GraphicsInset::new(&name)
+        };
+        g.set_filename(&name);
+        if let Ok(v) = self.graphics_scale.trim().parse::<f32>()
+            && v.is_finite()
+            && v > 0.0
+        {
+            g.set_scale_percent(v);
+        }
+        let width = self.graphics_width.trim().to_string();
+        if width.is_empty() {
+            g.remove_option("width");
+        } else {
+            g.set_option("width", Some(&width));
+        }
+        let height = self.graphics_height.trim().to_string();
+        if height.is_empty() {
+            g.remove_option("height");
+        } else {
+            g.set_option("height", Some(&height));
+        }
+        g.set_flag("keepAspectRatio", self.graphics_keep_aspect);
+        let angle = self.graphics_rotate.trim().parse::<f32>().ok();
+        if let Some(a) = angle.filter(|a| a.is_finite() && a.abs() > 0.0001) {
+            g.set_option("rotateAngle", Some(&trim_number(a)));
+            if !self.graphics_origin.trim().is_empty() {
+                g.set_option("rotateOrigin", Some(self.graphics_origin.trim()));
+            }
+        } else {
+            g.remove_option("rotateAngle");
+            if self.graphics_origin.trim() != "center" && !self.graphics_origin.trim().is_empty() {
+                g.set_option("rotateOrigin", Some(self.graphics_origin.trim()));
+            } else {
+                g.remove_option("rotateOrigin");
+            }
+        }
+        g.set_flag("clip", self.graphics_clip);
+        let bbox_vals: Vec<String> = self
+            .graphics_bbox
+            .iter()
+            .map(|v| {
+                let t = v.trim();
+                if t.is_empty() {
+                    "0bp".to_string()
+                } else {
+                    t.to_string()
+                }
+            })
+            .collect();
+        let bbox_nonzero = bbox_vals.iter().any(|v| {
+            let num = v.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            num.parse::<f32>().map(|n| n.abs() > 0.0001).unwrap_or(true)
+        });
+        if bbox_nonzero {
+            g.set_option("BoundingBox", Some(&bbox_vals.join(" ")));
+        } else {
+            g.remove_option("BoundingBox");
+        }
+        g.set_flag("draft", self.graphics_draft);
+        let special = self.graphics_special.trim().to_string();
+        if special.is_empty() {
+            g.remove_option("special");
+        } else {
+            g.set_option("special", Some(&special));
+        }
+        let group = self.graphics_group.trim().to_string();
+        if group.is_empty() {
+            g.remove_option("groupId");
+        } else {
+            g.set_option("groupId", Some(&quote_if_needed(&group)));
+        }
+        if let Ok(lyxscale) = self.graphics_lyxscale.trim().parse::<f32>()
+            && lyxscale.is_finite()
+            && lyxscale > 0.0
+            && (lyxscale - 100.0).abs() > 0.001
+        {
+            g.set_option("lyxscale", Some(&trim_number(lyxscale)));
+        } else {
+            g.remove_option("lyxscale");
+        }
+        g.normalize();
+        Some(g)
+    }
+
+    fn document_labels(&self) -> Vec<String> {
+        let mut labels = Vec::new();
+        collect_command_values(&self.doc.blocks, "label", "name", &mut labels);
+        labels
+    }
+
+    fn citation_keys(&self) -> Vec<String> {
+        let mut keys = Vec::new();
+        for file in latexcraft_core::referenced_files(&self.doc) {
+            if file.to_ascii_lowercase().ends_with(".bib") {
+                if let Some(bytes) = self.read_asset_bytes(&file) {
+                    for key in bib_keys_from_bytes(&bytes) {
+                        if !keys.contains(&key) {
+                            keys.push(key);
+                        }
+                    }
+                }
+            }
+        }
+        keys
     }
 
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
@@ -321,12 +912,24 @@ impl LatexApp {
             DialogKind::Formula { display: false } => "Math (inline)",
             DialogKind::EditFormula { .. } => "Edit Formula",
             DialogKind::Table => "Insert Table",
-            DialogKind::Graphics => "Insert Graphics",
+            DialogKind::Graphics => {
+                if self.graphics_target.is_some() {
+                    "Graphics"
+                } else {
+                    "Insert Graphics"
+                }
+            }
             DialogKind::Link => "Insert Hyperlink",
             DialogKind::Label => "Insert Label",
             DialogKind::Reference => "Insert Cross-Reference",
             DialogKind::Citation => "Insert Citation",
             DialogKind::Include => "Include File",
+            DialogKind::Index => "Insert Index Entry",
+            DialogKind::Nomenclature => "Insert Nomenclature Entry",
+            DialogKind::TextProperties => "Text Properties",
+            DialogKind::Space => "Insert Space",
+            DialogKind::Box => "Insert Box",
+            DialogKind::Float => "Insert Float",
             DialogKind::Url => "Insert URL",
             DialogKind::Note { kind } => match kind.as_str() {
                 "Foot" => "Insert Footnote",
@@ -335,6 +938,7 @@ impl LatexApp {
             },
             DialogKind::TexCode => "Insert TeX Code",
             DialogKind::Find => "Find & Replace",
+            DialogKind::UnsavedChanges { .. } => "Save Changes?",
         };
         egui::Window::new(title)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
@@ -412,67 +1016,249 @@ impl LatexApp {
                         }
                     }
                     DialogKind::DocumentSettings => {
-                        egui::Grid::new("settings_grid").num_columns(2).show(ui, |ui| {
-                            ui.label("Document class");
-                            egui::ComboBox::from_id_salt("class_combo")
-                                .selected_text(self.settings_class.clone())
-                                .show_ui(ui, |ui| {
-                                    for c in ["article", "report", "book", "letter", "beamer", "scrartcl", "scrbook", "scrreprt"] {
-                                        if ui.selectable_label(self.settings_class == c, c).clicked() {
-                                            self.settings_class = c.to_string();
-                                        }
-                                    }
-                                });
-                            ui.end_row();
-                            ui.label("Language");
-                            egui::ComboBox::from_id_salt("lang_combo")
-                                .selected_text(self.settings_language.clone())
-                                .show_ui(ui, |ui| {
-                                    for l in ["english", "italian", "french", "german", "spanish", "portuguese", "dutch", "polish", "russian", "swedish", "greek"] {
-                                        if ui.selectable_label(self.settings_language == l, l).clicked() {
-                                            self.settings_language = l.to_string();
-                                        }
-                                    }
-                                });
-                            ui.end_row();
-                            ui.label("Paper size");
-                            egui::ComboBox::from_id_salt("paper_combo")
-                                .selected_text(self.settings_paper.clone())
-                                .show_ui(ui, |ui| {
-                                    for p in ["default", "a4", "a5", "b5", "letter"] {
-                                        if ui.selectable_label(self.settings_paper == p, p).clicked() {
-                                            self.settings_paper = p.to_string();
-                                        }
-                                    }
-                                });
-                            ui.end_row();
-                            ui.label("Font size");
-                            egui::ComboBox::from_id_salt("font_combo")
-                                .selected_text(self.settings_font.clone())
-                                .show_ui(ui, |ui| {
-                                    for f in ["default", "10", "11", "12"] {
-                                        if ui.selectable_label(self.settings_font == f, f).clicked() {
-                                            self.settings_font = f.to_string();
-                                        }
-                                    }
-                                });
-                            ui.end_row();
-                            ui.label("Default engine");
-                            let before = self.engine;
-                            egui::ComboBox::from_id_salt("engine_combo")
-                                .selected_text(self.engine.label())
-                                .show_ui(ui, |ui| {
-                                    for e in [Engine::Auto, Engine::PdfLatex, Engine::XeLatex, Engine::LuaLatex] {
-                                        if ui.selectable_label(self.engine == e, e.label()).clicked() {
-                                            self.engine = e;
-                                        }
-                                    }
-                                });
-                            let _ = before;
-                            ui.end_row();
+                        ui.horizontal(|ui| {
+                            for (idx, label) in [
+                                "Document Class",
+                                "Fonts & Language",
+                                "Page Layout",
+                                "LaTeX & Output",
+                            ]
+                            .iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .selectable_label(self.settings_tab == idx as u8, *label)
+                                    .clicked()
+                                {
+                                    self.settings_tab = idx as u8;
+                                }
+                            }
                         });
-                        ui.label("LaTeX preamble:");
-                        ui.add(egui::TextEdit::multiline(&mut self.settings_preamble).font(egui::FontId::monospace(12.0)).desired_rows(5).desired_width(f32::INFINITY));
+                        ui.separator();
+                        match self.settings_tab {
+                            0 => {
+                                egui::Grid::new("settings_class_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Document class");
+                                        egui::ComboBox::from_id_salt("class_combo")
+                                            .selected_text(self.settings_class.clone())
+                                            .show_ui(ui, |ui| {
+                                                for c in [
+                                                    "article", "report", "book", "letter",
+                                                    "beamer", "scrartcl", "scrbook", "scrreprt",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_class == c,
+                                                            c,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_class = c.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                    });
+                                ui.label(
+                                    RichText::new(
+                                        "Standard LaTeX document classes, matching LyX's Document Class pane.",
+                                    )
+                                    .small()
+                                    .color(self.palette.muted),
+                                );
+                            }
+                            1 => {
+                                egui::Grid::new("settings_fonts_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Language");
+                                        egui::ComboBox::from_id_salt("lang_combo")
+                                            .selected_text(self.settings_language.clone())
+                                            .show_ui(ui, |ui| {
+                                                for l in [
+                                                    "english", "italian", "french", "german",
+                                                    "spanish", "portuguese", "dutch", "polish",
+                                                    "russian", "swedish", "greek", "czech",
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_language == l,
+                                                            l,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_language = l.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Base font size");
+                                        egui::ComboBox::from_id_salt("font_combo")
+                                            .selected_text(self.settings_font.clone())
+                                            .show_ui(ui, |ui| {
+                                                for f in ["default", "10", "11", "12"] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_font == f,
+                                                            f,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_font = f.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                    });
+                            }
+                            2 => {
+                                egui::Grid::new("settings_page_grid")
+                                    .num_columns(2)
+                                    .spacing([10.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Paper size");
+                                        egui::ComboBox::from_id_salt("paper_combo")
+                                            .selected_text(self.settings_paper.clone())
+                                            .show_ui(ui, |ui| {
+                                                for p in ["default", "a4", "a5", "b5", "letter"] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_paper == p,
+                                                            p,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_paper = p.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Orientation");
+                                        egui::ComboBox::from_id_salt("orientation_combo")
+                                            .selected_text(self.settings_orientation.clone())
+                                            .show_ui(ui, |ui| {
+                                                for o in ["portrait", "landscape"] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_orientation == o,
+                                                            o,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_orientation =
+                                                            o.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                        ui.label("Line spacing");
+                                        egui::ComboBox::from_id_salt("spacing_combo")
+                                            .selected_text(match self.settings_spacing.as_str() {
+                                                "onehalf" => "One-and-a-half",
+                                                "double" => "Double",
+                                                _ => "Single",
+                                            })
+                                            .show_ui(ui, |ui| {
+                                                for (v, label) in [
+                                                    ("single", "Single"),
+                                                    ("onehalf", "One-and-a-half"),
+                                                    ("double", "Double"),
+                                                ] {
+                                                    if ui
+                                                        .selectable_label(
+                                                            self.settings_spacing == v,
+                                                            label,
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        self.settings_spacing = v.to_string();
+                                                    }
+                                                }
+                                            });
+                                        ui.end_row();
+                                    });
+                                ui.checkbox(
+                                    &mut self.settings_use_geometry,
+                                    "Custom page margins (geometry package)",
+                                );
+                                if self.settings_use_geometry {
+                                    egui::Grid::new("settings_margins_grid")
+                                        .num_columns(4)
+                                        .spacing([8.0, 6.0])
+                                        .show(ui, |ui| {
+                                            ui.label("Left");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_margin_left,
+                                                )
+                                                .desired_width(70.0),
+                                            );
+                                            ui.label("Right");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_margin_right,
+                                                )
+                                                .desired_width(70.0),
+                                            );
+                                            ui.end_row();
+                                            ui.label("Top");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_margin_top,
+                                                )
+                                                .desired_width(70.0),
+                                            );
+                                            ui.label("Bottom");
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_margin_bottom,
+                                                )
+                                                .desired_width(70.0),
+                                            );
+                                            ui.end_row();
+                                        });
+                                }
+                            }
+                            _ => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Default engine");
+                                    let before = self.engine;
+                                    egui::ComboBox::from_id_salt("engine_combo")
+                                        .selected_text(self.engine.label())
+                                        .show_ui(ui, |ui| {
+                                            for e in [
+                                                Engine::Auto,
+                                                Engine::PdfLatex,
+                                                Engine::XeLatex,
+                                                Engine::LuaLatex,
+                                            ] {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.engine == e,
+                                                        e.label(),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.engine = e;
+                                                }
+                                            }
+                                        });
+                                    let _ = before;
+                                });
+                                ui.label("LaTeX preamble:");
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut self.settings_preamble)
+                                        .font(egui::FontId::monospace(12.0))
+                                        .desired_rows(6)
+                                        .desired_width(f32::INFINITY),
+                                );
+                            }
+                        }
+                        ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -506,13 +1292,42 @@ impl LatexApp {
                         });
                     }
                     DialogKind::Table => {
-                        ui.horizontal(|ui| {
-                            ui.label("Rows:");
-                            ui.add(egui::DragValue::new(&mut self.table_rows).range(1..=50));
-                            ui.label("Columns:");
-                            ui.add(egui::DragValue::new(&mut self.table_cols).range(1..=20));
-                        });
-                        ui.label("The table is inserted as a LyX Tabular inset and in the LaTeX export.");
+                        egui::Grid::new("table_insert_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("Number of rows:");
+                                ui.add(egui::DragValue::new(&mut self.table_rows).range(1..=50));
+                                ui.end_row();
+                                ui.label("Number of columns:");
+                                ui.add(egui::DragValue::new(&mut self.table_cols).range(1..=20));
+                                ui.end_row();
+                                ui.label("Alignment:");
+                                ui.horizontal(|ui| {
+                                    for (value, label) in [
+                                        ("left", "Left"),
+                                        ("center", "Center"),
+                                        ("right", "Right"),
+                                    ] {
+                                        if ui
+                                            .selectable_label(self.table_align == value, label)
+                                            .clicked()
+                                        {
+                                            self.table_align = value.to_string();
+                                        }
+                                    }
+                                });
+                                ui.end_row();
+                            });
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(
+                                "The table is inserted as a LyX Tabular inset. After insertion, click a cell to edit it, insert math with Ctrl+M, and use the buttons under the table to add/remove rows and columns.",
+                            )
+                            .small()
+                            .color(self.palette.muted),
+                        );
+                        ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -523,12 +1338,215 @@ impl LatexApp {
                         });
                     }
                     DialogKind::Graphics => {
-                        ui.label("Filename (relative to the document):");
-                        ui.text_edit_singleline(&mut self.graphics_name);
+                        let name = self.graphics_name.trim().to_string();
+                        if !name.is_empty() && !self.image_textures.contains_key(&name) {
+                            self.ensure_image_loaded(ctx, &name);
+                        }
+                        let preview_inset = self
+                            .graphics_from_fields()
+                            .unwrap_or_else(|| GraphicsInset::new(&name));
+                        let texture = if name.is_empty() {
+                            None
+                        } else {
+                            self.graphics_texture(&name)
+                        };
+                        crate::graphics::preview_card(
+                            ui,
+                            &preview_inset,
+                            texture,
+                            &self.palette,
+                        );
+                        let dims = crate::graphics::image_dimensions(&name);
+                        let info = match dims {
+                            Some((w, h)) => format!(
+                                "{name}  ·  {w} × {h} px  ·  displayed {} × {}",
+                                trim_number(crate::graphics::display_size_em(&preview_inset).0 * 12.8),
+                                trim_number(crate::graphics::display_size_em(&preview_inset).1 * 12.8)
+                            ),
+                            None if name.is_empty() => "Choose an image file to insert.".to_string(),
+                            None if !name.is_empty() => {
+                                format!("{name}  ·  preview unavailable (file missing or not a raster image)")
+                            }
+                            None => String::new(),
+                        };
+                        ui.label(RichText::new(info).small().color(self.palette.muted));
+                        ui.add_space(2.0);
                         ui.horizontal(|ui| {
-                            ui.label("Scale (%):");
-                            ui.text_edit_singleline(&mut self.graphics_scale);
+                            for (idx, label) in [
+                                "Graphics",
+                                "Coordinates & Clipping",
+                                "LaTeX & LyX Options",
+                            ]
+                            .iter()
+                            .enumerate()
+                            {
+                                let selected = self.graphics_tab == idx as u8;
+                                if ui.selectable_label(selected, *label).clicked() {
+                                    self.graphics_tab = idx as u8;
+                                }
+                            }
                         });
+                        ui.separator();
+                        match self.graphics_tab {
+                            0 => {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("File").strong());
+                                    if ui.button("Browse…").clicked() {
+                                        self.backend.request_image(ctx);
+                                    }
+                                });
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.graphics_name)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text("path relative to the document, e.g. images/plot.png"),
+                                );
+                                ui.add_space(4.0);
+                                egui::Grid::new("graphics_size_grid")
+                                    .num_columns(3)
+                                    .spacing([8.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Scale (%):");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.graphics_scale)
+                                                .desired_width(110.0),
+                                        );
+                                        ui.label("100 = natural size");
+                                        ui.end_row();
+                                        ui.label("Width:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.graphics_width)
+                                                .desired_width(110.0)
+                                                .hint_text("auto"),
+                                        );
+                                        ui.label("e.g. 50col%, 100col%, 4cm");
+                                        ui.end_row();
+                                        ui.label("Height:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.graphics_height)
+                                                .desired_width(110.0)
+                                                .hint_text("auto"),
+                                        );
+                                        ui.label("e.g. 5cm, 50col%");
+                                        ui.end_row();
+                                    });
+                                ui.checkbox(&mut self.graphics_keep_aspect, "Maintain aspect ratio")
+                                    .on_hover_text("Scale down to fit within both width and height without distortion");
+                                ui.add_space(4.0);
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.label("Rotation angle:");
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.graphics_rotate)
+                                            .desired_width(70.0),
+                                    );
+                                    ui.label("° (counter-clockwise)");
+                                    ui.label("Origin:");
+                                    egui::ComboBox::from_id_salt("graphics_origin_combo")
+                                        .selected_text(crate::graphics::rotate_origin_ui_label(
+                                            &self.graphics_origin,
+                                        ))
+                                        .show_ui(ui, |ui| {
+                                            for (value, label) in crate::graphics::rotate_origins() {
+                                                if ui
+                                                    .selectable_label(
+                                                        self.graphics_origin == *value,
+                                                        *label,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.graphics_origin = (*value).to_string();
+                                                }
+                                            }
+                                        });
+                                });
+                            }
+                            1 => {
+                                ui.label("Image coordinates (Bounding box in LaTeX big points, bp):");
+                                egui::Grid::new("graphics_bbox_grid")
+                                    .num_columns(4)
+                                    .spacing([8.0, 6.0])
+                                    .show(ui, |ui| {
+                                        ui.label("Lower left x:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.graphics_bbox[0])
+                                                .desired_width(70.0),
+                                        );
+                                        ui.label("Lower left y:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.graphics_bbox[1])
+                                                .desired_width(70.0),
+                                        );
+                                        ui.end_row();
+                                        ui.label("Upper right x:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.graphics_bbox[2])
+                                                .desired_width(70.0),
+                                        );
+                                        ui.label("Upper right y:");
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.graphics_bbox[3])
+                                                .desired_width(70.0),
+                                        );
+                                        ui.end_row();
+                                    });
+                                ui.horizontal(|ui| {
+                                    if ui.button("Get from File").clicked() {
+                                        let dims = if name.is_empty() {
+                                            None
+                                        } else {
+                                            crate::graphics::image_dimensions(&name)
+                                        };
+                                        if let Some(bb) = crate::graphics::bbox_from_dimensions(dims) {
+                                            self.graphics_bbox = crate::graphics::parse_bbox(&bb);
+                                            self.status = "Bounding box read from image size".to_string();
+                                        } else {
+                                            self.status = "Cannot read a bounding box for this format; enter it manually or use LaTeX/PDF preview tools".to_string();
+                                        }
+                                    }
+                                    ui.label(
+                                        RichText::new("Get from File fills the box from the raster size.")
+                                            .small()
+                                            .color(self.palette.muted),
+                                    );
+                                });
+                                ui.checkbox(&mut self.graphics_clip, "Clip to bounding box")
+                                    .on_hover_text("Print only the image region inside these coordinates");
+                                ui.label(
+                                    RichText::new("Normally you can leave the box at 0 and let LaTeX use the file's natural bounding box.")
+                                        .small()
+                                        .color(self.palette.muted),
+                                );
+                            }
+                            _ => {
+                                ui.checkbox(&mut self.graphics_draft, "Draft mode")
+                                    .on_hover_text("Show only a frame of the image size in the output");
+                                ui.add_space(4.0);
+                                ui.label("LaTeX options:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.graphics_special)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text("extra key=value options, e.g. trim=1cm 0 0 0, height=2.5in"),
+                                );
+                                ui.add_space(4.0);
+                                ui.label("Graphics group:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.graphics_group)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text("optional group name (groupId)"),
+                                )
+                                .on_hover_text("In LyX, images in one group share their settings");
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    ui.label("LyX display scale (%):");
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.graphics_lyxscale)
+                                            .desired_width(70.0),
+                                    )
+                                    .on_hover_text("Only affects the preview inside the editor; the LaTeX output is unchanged");
+                                });
+                            }
+                        }
+                        ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -578,7 +1596,54 @@ impl LatexApp {
                     }
                     DialogKind::Reference => {
                         ui.label("Reference target:");
-                        ui.text_edit_singleline(&mut self.ref_name);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.ref_name)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("label name"),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label("Format:");
+                            egui::ComboBox::from_id_salt("ref_format_combo")
+                                .selected_text(self.ref_format.clone())
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in [
+                                        ("ref", "ref — reference number"),
+                                        ("pageref", "pageref — page number"),
+                                        ("eqref", "eqref — equation reference"),
+                                        ("nameref", "nameref — title/name"),
+                                        ("vref", "vref — formatted reference"),
+                                        ("prettyref", "prettyref"),
+                                    ] {
+                                        if ui
+                                            .selectable_label(self.ref_format == value, label)
+                                            .clicked()
+                                        {
+                                            self.ref_format = value.to_string();
+                                        }
+                                    }
+                                });
+                        });
+                        let labels = self.document_labels();
+                        if labels.is_empty() {
+                            ui.label(
+                                RichText::new("No labels in the document yet. Insert a Label first.")
+                                    .small()
+                                    .color(self.palette.muted),
+                            );
+                        } else {
+                            ui.label(format!("Labels in this document ({}):", labels.len()));
+                            egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                                for name in labels {
+                                    if ui
+                                        .selectable_label(self.ref_name == name, &name)
+                                        .clicked()
+                                    {
+                                        self.ref_name = name;
+                                    }
+                                }
+                            });
+                        }
+                        ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -589,8 +1654,80 @@ impl LatexApp {
                         });
                     }
                     DialogKind::Citation => {
-                        ui.label("Citation key:");
-                        ui.text_edit_singleline(&mut self.cite_key);
+                        ui.label("Citation key(s) (comma separated for multiple):");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.cite_key)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("key1, key2"),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label("Command:");
+                            egui::ComboBox::from_id_salt("citation_cmd_combo")
+                                .selected_text(self.citation_command.clone())
+                                .show_ui(ui, |ui| {
+                                    for value in [
+                                        "cite",
+                                        "citep",
+                                        "citet",
+                                        "citealt",
+                                        "citealp",
+                                        "citeauthor",
+                                        "citeyear",
+                                        "citeyearpar",
+                                    ] {
+                                        if ui
+                                            .selectable_label(
+                                                self.citation_command == value,
+                                                value,
+                                            )
+                                            .clicked()
+                                        {
+                                            self.citation_command = value.to_string();
+                                        }
+                                    }
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("After (optional note):");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.citation_after)
+                                    .desired_width(f32::INFINITY)
+                                    .hint_text("e.g. p. 42"),
+                            );
+                        });
+                        let keys = self.citation_keys();
+                        if keys.is_empty() {
+                            ui.label(
+                                RichText::new("No .bib keys found for the referenced bibliography files.")
+                                    .small()
+                                    .color(self.palette.muted),
+                            );
+                        } else {
+                            ui.label(format!("Keys from bibliography files ({}):", keys.len()));
+                            egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                                for key in keys {
+                                    let selected = self
+                                        .cite_key
+                                        .split(',')
+                                        .any(|k| k.trim() == key);
+                                    if ui.selectable_label(selected, &key).clicked() {
+                                        let mut current: Vec<String> = self
+                                            .cite_key
+                                            .split(',')
+                                            .map(|k| k.trim().to_string())
+                                            .filter(|k| !k.is_empty())
+                                            .collect();
+                                        if let Some(pos) = current.iter().position(|k| *k == key) {
+                                            current.remove(pos);
+                                        } else {
+                                            current.push(key);
+                                        }
+                                        self.cite_key = current.join(", ");
+                                    }
+                                }
+                            });
+                        }
+                        ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -601,8 +1738,204 @@ impl LatexApp {
                         });
                     }
                     DialogKind::Include => {
-                        ui.label("Filename to include:");
-                        ui.text_edit_singleline(&mut self.include_name);
+                        ui.horizontal(|ui| {
+                            for (value, label, tip) in [
+                                ("include", "Include", "\\include{file} — starts a new page (LaTeX clears page before it)"),
+                                ("input", "Input", "\\input{file} — plain input at the current position"),
+                            ] {
+                                if ui
+                                    .selectable_label(self.include_kind == value, label)
+                                    .on_hover_text(tip)
+                                    .clicked()
+                                {
+                                    self.include_kind = value.to_string();
+                                }
+                            }
+                        });
+                        ui.label("Filename to include (relative to the document):");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.include_name)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("chapter1.tex"),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Index => {
+                        ui.label("Index entry term:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.index_term)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("e.g. Graphics"),
+                        );
+                        ui.label(
+                            RichText::new("Inserts a LyX Index inset and exports \\index{term}.")
+                                .small()
+                                .color(self.palette.muted),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Nomenclature => {
+                        ui.label("Symbol:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.nomencl_symbol)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(r"e.g. $\alpha$"),
+                        );
+                        ui.label("Description:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.nomencl_description)
+                                .desired_rows(2)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Space => {
+                        ui.label("Space type:");
+                        egui::ComboBox::from_id_salt("space_kind_combo")
+                            .width(260.0)
+                            .selected_text(match self.space_kind.as_str() {
+                                "~" => "Protected space (non-breaking)",
+                                "\\space{}" => "Interword space",
+                                "\\thinspace{}" => "Thin space",
+                                "\\medspace{}" => "Medium space",
+                                "\\thickspace{}" => "Thick space",
+                                "\\negthinspace{}" => "Negative thin space",
+                                "\\enskip{}" => "Enspace",
+                                "\\quad{}" => "Quad",
+                                "\\qquad{}" => "QQuad",
+                                "\\hfill{}" => "Horizontal fill",
+                                _ => "Custom horizontal space",
+                            })
+                            .show_ui(ui, |ui| {
+                                for (value, label) in [
+                                    ("~", "Protected space (non-breaking)"),
+                                    ("\\space{}", "Interword space"),
+                                    ("\\thinspace{}", "Thin space"),
+                                    ("\\medspace{}", "Medium space"),
+                                    ("\\thickspace{}", "Thick space"),
+                                    ("\\negthinspace{}", "Negative thin space"),
+                                    ("\\enskip{}", "Enspace"),
+                                    ("\\quad{}", "Quad"),
+                                    ("\\qquad{}", "QQuad"),
+                                    ("\\hfill{}", "Horizontal fill"),
+                                    ("\\hspace{}", "Custom horizontal space"),
+                                ] {
+                                    if ui
+                                        .selectable_label(self.space_kind == value, label)
+                                        .clicked()
+                                    {
+                                        self.space_kind = value.to_string();
+                                    }
+                                }
+                            });
+                        if self.space_kind.contains("hspace") {
+                            ui.horizontal(|ui| {
+                                ui.label("Length:");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.space_length)
+                                        .desired_width(100.0)
+                                        .hint_text("1em, 2cm, \\fill"),
+                                );
+                            });
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Box => {
+                        ui.label("Box type:");
+                        ui.horizontal(|ui| {
+                            for (value, label) in [
+                                ("Frameless", "Frameless"),
+                                ("Boxed", "Boxed"),
+                                ("Shaded", "Shaded"),
+                                ("Simple", "Simple frame"),
+                            ] {
+                                if ui
+                                    .selectable_label(self.box_kind == value, label)
+                                    .clicked()
+                                {
+                                    self.box_kind = value.to_string();
+                                }
+                            }
+                        });
+                        ui.label("Content:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.box_content)
+                                .desired_rows(4)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label(
+                            RichText::new("Inserts a LyX Box inset; Boxed exports as \\fbox{...}.")
+                                .small()
+                                .color(self.palette.muted),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::Float => {
+                        ui.horizontal(|ui| {
+                            ui.label("Float type:");
+                            for (value, label) in [("figure", "Figure"), ("table", "Table")] {
+                                if ui
+                                    .selectable_label(self.float_kind == value, label)
+                                    .clicked()
+                                {
+                                    self.float_kind = value.to_string();
+                                }
+                            }
+                        });
+                        ui.label("Content (placed above the caption):");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.float_content)
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("e.g. a graphic or table description"),
+                        );
+                        ui.label("Caption:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.float_caption)
+                                .desired_rows(2)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Figure caption text"),
+                        );
+                        ui.label(
+                            RichText::new("Inserts a LyX Float inset with an optional Caption inset.")
+                                .small()
+                                .color(self.palette.muted),
+                        );
                         ui.horizontal(|ui| {
                             if ui.button("OK").clicked() {
                                 actions.push(Action::ConfirmDialog);
@@ -641,7 +1974,123 @@ impl LatexApp {
                             }
                         });
                     }
+                    DialogKind::TextProperties => {
+                        ui.label("Apply to the selected text, or the word at the caret:");
+                        ui.separator();
+                        egui::Grid::new("text_props_grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("Family");
+                                egui::ComboBox::from_id_salt("tp_family")
+                                    .selected_text(self.text_family.clone())
+                                    .show_ui(ui, |ui| {
+                                        for v in ["default", "roman", "sans", "typewriter"] {
+                                            if ui
+                                                .selectable_label(self.text_family == v, v)
+                                                .clicked()
+                                            {
+                                                self.text_family = v.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("Series");
+                                egui::ComboBox::from_id_salt("tp_series")
+                                    .selected_text(self.text_series.clone())
+                                    .show_ui(ui, |ui| {
+                                        for v in ["default", "bold"] {
+                                            if ui
+                                                .selectable_label(self.text_series == v, v)
+                                                .clicked()
+                                            {
+                                                self.text_series = v.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("Shape");
+                                egui::ComboBox::from_id_salt("tp_shape")
+                                    .selected_text(self.text_shape.clone())
+                                    .show_ui(ui, |ui| {
+                                        for v in ["default", "up", "italic", "slanted", "smallcaps"] {
+                                            if ui
+                                                .selectable_label(self.text_shape == v, v)
+                                                .clicked()
+                                            {
+                                                self.text_shape = v.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("Size");
+                                egui::ComboBox::from_id_salt("tp_size")
+                                    .selected_text(self.text_size.clone())
+                                    .show_ui(ui, |ui| {
+                                        for v in [
+                                            "default", "tiny", "scriptsize", "footnotesize",
+                                            "small", "normal", "large", "larger", "largest",
+                                            "huge", "giant",
+                                        ] {
+                                            if ui
+                                                .selectable_label(self.text_size == v, v)
+                                                .clicked()
+                                            {
+                                                self.text_size = v.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("Color");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.text_color)
+                                        .desired_width(140.0)
+                                        .hint_text("red, blue, #008000"),
+                                );
+                                ui.end_row();
+                            });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.checkbox(&mut self.text_emph, "Emphasis");
+                            ui.checkbox(&mut self.text_noun, "Noun");
+                            ui.checkbox(&mut self.text_underline, "Underline");
+                            ui.checkbox(&mut self.text_strikeout, "Strikeout");
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
                     DialogKind::Find => {}
+                    DialogKind::UnsavedChanges { action } => {
+                        let what = match action {
+                            crate::UnsavedAction::New => "creating a new document",
+                            crate::UnsavedAction::Open => "opening another document",
+                            crate::UnsavedAction::OpenPath(_) => "opening another document",
+                            crate::UnsavedAction::Quit => "quitting LaTeXCraft",
+                        };
+                        ui.label(format!(
+                            "The document {} has unsaved changes.",
+                            self.file_name
+                        ));
+                        ui.label(format!("Do you want to save them before {what}?"));
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Save").clicked() {
+                                actions.push(Action::SaveAndContinue);
+                            }
+                            if ui.button("Don't Save").clicked() {
+                                actions.push(Action::DiscardAndContinue);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
                 }
             });
     }

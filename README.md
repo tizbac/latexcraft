@@ -101,9 +101,10 @@ Web behavior (as requested):
 - Enter creates a new paragraph block (Standard for prose, same list layout for list items) so applying a layout such as Section affects only the new paragraph. Bold and other text formatting use a real bold font face (`DejaVu Sans Bold`, license included) and apply to the selected text or the word under the caret.
 - Editing: format selection/paragraphs (emphasis, bold, underline, typewriter, sans, small caps/noun, strikeout), layout changes, insert/delete/move paragraphs, increase/decrease list depth, find & replace, undo/redo (100 steps), zoom, light/dark theme.
 - Numbered and unnumbered headings are both offered for each level — Chapter/Chapter*, Section/Section*, Subsection/Subsection*, Subsubsection/Subsubsection*, Paragraph/Paragraph*, Subparagraph/Subparagraph* — in the layout selector, Insert menu and toolbar (with Subsubsection included).
-- Tables are inserted as their own block and rendered as real bordered grids: cells are directly editable in place, with controls to add/remove rows and columns or delete the table; they export to proper LaTeX `tabular` environments and round-trip through `.lyx`.
-- Insert dialogs: inline/display math, table, graphics, hyperlink, URL, label, cross-reference, citation, include, footnote, marginal note, LyX note, TeX code, special characters, protected space, newline, list/paragraph layouts.
-- Document settings: class, language, paper size, font size, default engine (Auto/pdfLaTeX/XeLaTeX/LuaLaTeX), LaTeX preamble.
+- Tables are inserted as their own block and rendered as real bordered grids: cells are directly editable in place, including inline/display math rendered in place and preserved through editing; controls add/remove rows and columns or delete the table; they export to proper LaTeX `tabular` environments and round-trip through `.lyx`.
+- Insert dialogs: inline/display math, table (rows/columns/alignment), graphics (three-tab LyX-style dialog with live preview, Browse, scale/width/height/aspect ratio, rotation/origin, bounding box/clip, draft, LaTeX options and graphics group), box, float with caption, hyperlink, URL, label, cross-reference (document label list and ref/pageref/eqref/nameref/vref/prettyref), citation (`.bib` key browser, multi-key, citep/citet/… + optional note), include/input, index and nomenclature entries, footnote, marginal note, LyX note, TeX code, spaces, special characters, protected space, newline, list/paragraph layouts.
+- Document settings: tabbed Class, Fonts & Language, Page Layout (paper size, orientation, line spacing, geometry margins) and LaTeX & Output (engine, preamble) panels; geometry margins export with `geometry`/`\geometry` like LyX. Text Properties dialog for family, series, shape, size, color, emphasis, noun, underline and strikeout.
+- Unsaved-changes prompts (Save / Don't Save / Cancel) on New, Open, recent files, Quit and window close.
 - Statistics dialog (paragraphs, words, characters, headings, formulas, tables, graphics, notes).
 
 ### LaTeX export
@@ -168,6 +169,21 @@ cargo check --target wasm32-unknown-unknown -p latexcraft-web
 ./web/build-wasm.sh
 ```
 
+
+## Credits and LyX compatibility
+
+LaTeXCraft is an independent Rust implementation of a LyX-compatible document
+processor. Its `.lyx` model, layout names, insets, dialog concepts and export
+behaviour are modelled on the **LyX** project (https://www.lyx.org/), which is
+licensed under GPL-2.0-or-later and is compatible with LaTeXCraft's
+GPL-3.0-or-later license. We give explicit credit to LyX and its contributors
+in [CONTRIBUTORS](CONTRIBUTORS). LyX 2.4.3 is used as the compatibility oracle
+for `.lyx` round-tripping and LaTeX export comparisons.
+
+See [docs/LYX_PARITY.md](docs/LYX_PARITY.md) for the tracked LyX feature parity
+matrix and step-by-step update log. Graphics insets follow LyX's three-tab
+dialog, sizing units (`col%` → `\\columnwidth`), rotation origins, bounding
+box/clip, draft mode, LaTeX options and live preview behaviour.
 
 ## License
 

@@ -1,0 +1,36 @@
+LaTeXCraft contributors
+=======================
+
+Project author and maintainer
+-----------------------------
+- tizbac (https://github.com/tizbac) — LaTeXCraft design, implementation and packages.
+
+Upstream projects and reference implementations
+-----------------------------------------------
+LaTeXCraft is an independent Rust implementation, but its document model, `.lyx`
+format handling, layout names, dialog behaviour and feature set are modelled on
+the LyX document processor. LyX is licensed under the GNU General Public License,
+version 2 or later, which is compatible with LaTeXCraft's GPL-3.0-or-later
+license. We gratefully acknowledge and credit the LyX project and its
+contributors:
+
+- LyX — https://www.lyx.org/ — The LyX Project (GPL-2.0-or-later).
+  LaTeXCraft follows LyX's file format, editor concepts, inset terminology,
+  layout names, graphics/table/math behaviour and dialog layout. No LyX code
+  is required at runtime; LyX 2.4.3 was used as the compatibility reference for
+  round-tripping `.lyx` files and comparing LaTeX export output.
+
+Other acknowledged libraries
+----------------------------
+- StoryTold craft libraries (craft-flow, craft-latex, craft-math, craft-theme,
+  craft-host and related crates) — https://github.com/storytold/craft-libs
+- RaTeX (`ratex-parser`, `ratex-layout`, `ratex-types`, `ratex-font`) — MIT/Apache-2.0.
+  The math layout integration is adapted from StoryTold GridCraft's
+  `gridcraft-math`.
+- MathJax fonts — MathJax Consortium, SIL Open Font License 1.1.
+- DejaVu Sans Bold — DejaVu Fonts project, Bitstream Vera / DejaVu license.
+- egui / eframe — Emil Ernerfeldt and contributors, MIT/Apache-2.0.
+- The `image` crate contributors — MIT/Apache-2.0.
+
+If you contributed to LaTeXCraft and are not listed here, please open a pull
+request and add your name and contribution.

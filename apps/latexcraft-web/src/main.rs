@@ -11,6 +11,7 @@
 
 #[cfg(target_arch = "wasm32")]
 mod web {
+    use craft_web_host::web::{Host, Message};
     use eframe::egui;
     use latexcraft_core::{CompileResult, Document, Engine};
     use latexcraft_ui::{LatexApp, OpenedFile, Platform, SaveFormat};
@@ -18,7 +19,6 @@ mod web {
     use std::collections::{HashMap, HashSet, VecDeque};
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
-    use craft_web_host::web::{Host, Message};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::JsValue;
     use wasm_bindgen::closure::Closure;
@@ -38,6 +38,7 @@ mod web {
 
     pub struct WebPlatform {
         opened: Rc<RefCell<VecDeque<OpenedFile>>>,
+        images: Rc<RefCell<VecDeque<OpenedFile>>>,
         host: Option<Host>,
         save_requested: Rc<Cell<bool>>,
         unsaved_sent: bool,
@@ -50,10 +51,13 @@ mod web {
     impl WebPlatform {
         pub fn new(ctx: &egui::Context) -> Self {
             let opened: Rc<RefCell<VecDeque<OpenedFile>>> = Rc::new(RefCell::new(VecDeque::new()));
+            let images: Rc<RefCell<VecDeque<OpenedFile>>> = Rc::new(RefCell::new(VecDeque::new()));
             let save_requested = Rc::new(Cell::new(false));
             let webdav: Rc<RefCell<Option<WebDavAccess>>> = Rc::new(RefCell::new(None));
-            let assets: Rc<RefCell<HashMap<String, Vec<u8>>>> = Rc::new(RefCell::new(HashMap::new()));
-            let requested_assets: Rc<RefCell<HashSet<String>>> = Rc::new(RefCell::new(HashSet::new()));
+            let assets: Rc<RefCell<HashMap<String, Vec<u8>>>> =
+                Rc::new(RefCell::new(HashMap::new()));
+            let requested_assets: Rc<RefCell<HashSet<String>>> =
+                Rc::new(RefCell::new(HashSet::new()));
 
             let window = web_sys::window();
             let canvas = window
@@ -89,8 +93,8 @@ mod web {
                             .ok()
                             .and_then(|v| v.as_string());
                         if let (Some(url), Some(token)) = (url, token) {
-                            *slot.borrow_mut() =
-                                (!url.is_empty() && !token.is_empty()).then_some(WebDavAccess { url, token });
+                            *slot.borrow_mut() = (!url.is_empty() && !token.is_empty())
+                                .then_some(WebDavAccess { url, token });
                             cache.borrow_mut().clear();
                             requested.borrow_mut().clear();
                             ctx_in.request_repaint();
@@ -121,7 +125,9 @@ mod web {
                             } else {
                                 None
                             };
-                            queue.borrow_mut().push_back(OpenedFile { name, bytes, path });
+                            queue
+                                .borrow_mut()
+                                .push_back(OpenedFile { name, bytes, path });
                             ctx_in.request_repaint();
                         }
                         Err(error) => {
@@ -159,6 +165,7 @@ mod web {
 
             Self {
                 opened,
+                images,
                 host,
                 save_requested,
                 unsaved_sent: false,
@@ -246,7 +253,9 @@ mod web {
         assets: Rc<RefCell<HashMap<String, Vec<u8>>>>,
     ) {
         wasm_bindgen_futures::spawn_local(async move {
-            let Some(window) = web_sys::window() else { return };
+            let Some(window) = web_sys::window() else {
+                return;
+            };
             let base = if access.url.ends_with('/') {
                 access.url.clone()
             } else {
@@ -331,6 +340,63 @@ mod web {
 
         fn poll_open(&mut self) -> Option<OpenedFile> {
             self.opened.borrow_mut().pop_front()
+        }
+
+        fn request_image(&mut self, ctx: &egui::Context) {
+            let Some(window) = web_sys::window() else {
+                return;
+            };
+            let Some(document) = window.document() else {
+                return;
+            };
+            let Ok(element) = document.create_element("input") else {
+                return;
+            };
+            let Ok(input) = element.dyn_into::<HtmlInputElement>() else {
+                return;
+            };
+            input.set_type("file");
+            input.set_accept(".png,.jpg,.jpeg,.gif,.bmp,.webp,.svg,.pdf,.eps,.ps,image/*");
+            let _ = input.set_attribute("hidden", "");
+            if let Some(body) = document.body() {
+                let _ = body.append_child(&input);
+            }
+            let input_for_change = input.clone();
+            let queue = self.images.clone();
+            let ctx = ctx.clone();
+            let onchange = Closure::<dyn FnMut()>::new(move || {
+                let Some(files) = input_for_change.files() else {
+                    return;
+                };
+                if files.length() == 0 {
+                    return;
+                }
+                let Some(file) = files.get(0) else { return };
+                let name = file.name();
+                let queue = queue.clone();
+                let ctx = ctx.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Ok(value) =
+                        wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await
+                    {
+                        let bytes = js_sys::Uint8Array::new(&value).to_vec();
+                        queue.borrow_mut().push_back(OpenedFile {
+                            name,
+                            bytes,
+                            path: None,
+                        });
+                        ctx.request_repaint();
+                    }
+                });
+            });
+            let _ =
+                input.add_event_listener_with_callback("change", onchange.as_ref().unchecked_ref());
+            onchange.forget();
+            input.click();
+        }
+
+        fn poll_image(&mut self) -> Option<OpenedFile> {
+            self.images.borrow_mut().pop_front()
         }
 
         fn save_as(
@@ -431,6 +497,15 @@ mod web {
         fn read_asset(&self, path: &str) -> Option<Vec<u8>> {
             let relative = safe_relative_asset(path)?;
             self.assets.borrow().get(&relative).cloned()
+        }
+
+        fn store_asset(&mut self, path: &str, bytes: &[u8]) {
+            if let Some(relative) = safe_relative_asset(path) {
+                self.assets
+                    .borrow_mut()
+                    .insert(relative.clone(), bytes.to_vec());
+                self.requested_assets.borrow_mut().insert(relative);
+            }
         }
     }
 

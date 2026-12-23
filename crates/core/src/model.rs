@@ -377,6 +377,32 @@ impl Header {
         );
     }
 
+    /// Remove a top-level header field if present.
+    pub fn remove(&mut self, key: &str) {
+        let needle = format!("\\{key}");
+        let mut in_preamble = false;
+        self.lines.retain(|line| {
+            let t = line.trim_end();
+            if t == "\\begin_preamble" {
+                in_preamble = true;
+                return true;
+            }
+            if t == "\\end_preamble" {
+                in_preamble = false;
+                return true;
+            }
+            if in_preamble {
+                return true;
+            }
+            if let Some(rest) = t.strip_prefix(&needle) {
+                if rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t') {
+                    return false;
+                }
+            }
+            true
+        });
+    }
+
     /// The preamble block between `\begin_preamble` and `\end_preamble`, if any.
     pub fn preamble(&self) -> Option<String> {
         let mut out = Vec::new();
@@ -686,7 +712,7 @@ impl CharFmt {
         self.shape == "smallcaps" || self.noun
     }
     pub fn italic(&self) -> bool {
-        self.emph || self.shape == "italics" || self.shape == "slanted"
+        self.emph || self.shape == "italic" || self.shape == "italics" || self.shape == "slanted"
     }
 }
 
@@ -756,16 +782,22 @@ pub struct GraphicsInset {
 }
 
 impl GraphicsInset {
-    pub fn filename(&self) -> Option<String> {
-        for l in &self.options {
-            let t = l.trim();
-            if let Some(rest) = t.strip_prefix("filename") {
-                let v = rest.trim();
-                return Some(unquote(v));
-            }
+    /// A graphics inset for `filename`, with no other options (LyX defaults).
+    pub fn new(filename: &str) -> Self {
+        Self {
+            options: vec![format!("filename {}", quote_if_needed(filename))],
         }
-        None
     }
+
+    fn line_key(line: &str) -> &str {
+        line.trim().split_whitespace().next().unwrap_or("")
+    }
+
+    pub fn filename(&self) -> Option<String> {
+        self.option("filename")
+    }
+
+    /// Value of an option line, with surrounding quotes removed. Flag options return `""`.
     pub fn option(&self, key: &str) -> Option<String> {
         for l in &self.options {
             let t = l.trim();
@@ -777,15 +809,255 @@ impl GraphicsInset {
         }
         None
     }
+
+    /// Whether a flag option (such as `draft` or `clip`) is present.
+    pub fn has_flag(&self, key: &str) -> bool {
+        self.options.iter().any(|l| Self::line_key(l) == key)
+    }
+
+    /// Replace (and deduplicate) an option line, or add it when missing.
+    pub fn set_option(&mut self, key: &str, value: Option<&str>) {
+        let Some(value) = value else {
+            self.remove_option(key);
+            return;
+        };
+        let line = if value.is_empty() {
+            format!("\t{key}")
+        } else {
+            format!("\t{key} {value}")
+        };
+        let mut found = false;
+        self.options.retain_mut(|l| {
+            if Self::line_key(l) == key {
+                if found {
+                    return false;
+                }
+                found = true;
+                *l = line.clone();
+                true
+            } else {
+                true
+            }
+        });
+        if !found {
+            self.options.push(line);
+        }
+    }
+
+    pub fn remove_option(&mut self, key: &str) {
+        self.options.retain(|l| Self::line_key(l) != key);
+    }
+
+    pub fn set_flag(&mut self, key: &str, enabled: bool) {
+        if enabled {
+            self.set_option(key, Some(""));
+        } else {
+            self.remove_option(key);
+        }
+    }
+
+    /// Set or remove a flag option while keeping its position if it already exists.
     pub fn set_filename(&mut self, name: &str) {
-        for l in &mut self.options {
-            if l.trim().starts_with("filename") {
-                *l = format!("\tfilename {}", quote_if_needed(name));
-                return;
+        self.set_option("filename", Some(&quote_if_needed(name)));
+    }
+
+    /// Put options in the same order LyX writes them, keeping unknown options at the end.
+    pub fn normalize(&mut self) {
+        const ORDER: &[&str] = &[
+            "filename",
+            "scale",
+            "width",
+            "height",
+            "keepAspectRatio",
+            "scaleBeforeRotation",
+            "rotateAngle",
+            "rotateOrigin",
+            "clip",
+            "BoundingBox",
+            "draft",
+            "display",
+            "lyxscale",
+            "groupId",
+            "special",
+        ];
+        self.options.sort_by_key(|l| {
+            let key = Self::line_key(l);
+            ORDER.iter().position(|k| *k == key).unwrap_or(ORDER.len())
+        });
+    }
+
+    pub fn scale_percent(&self) -> f32 {
+        self.option("scale")
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(100.0)
+    }
+    pub fn set_scale_percent(&mut self, value: f32) {
+        if (value - 100.0).abs() < 0.001 {
+            self.remove_option("scale");
+        } else {
+            self.set_option("scale", Some(&format_lyx_number(value)));
+        }
+    }
+    pub fn width(&self) -> Option<String> {
+        self.option("width").filter(|v| !v.trim().is_empty())
+    }
+    pub fn height(&self) -> Option<String> {
+        self.option("height").filter(|v| !v.trim().is_empty())
+    }
+    pub fn keep_aspect_ratio(&self) -> bool {
+        self.has_flag("keepAspectRatio")
+    }
+    pub fn rotate_angle(&self) -> f32 {
+        self.option("rotateAngle")
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+    }
+    pub fn rotate_origin(&self) -> String {
+        self.option("rotateOrigin")
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "center".to_string())
+    }
+    pub fn clip(&self) -> bool {
+        self.has_flag("clip")
+    }
+    pub fn draft(&self) -> bool {
+        self.has_flag("draft")
+    }
+    pub fn bounding_box(&self) -> Option<String> {
+        self.option("BoundingBox").filter(|v| !v.trim().is_empty())
+    }
+    pub fn group_id(&self) -> Option<String> {
+        self.option("groupId").filter(|v| !v.trim().is_empty())
+    }
+    pub fn special(&self) -> Option<String> {
+        self.option("special").filter(|v| !v.trim().is_empty())
+    }
+
+    /// Convert this inset to LaTeX `\includegraphics` options, mirroring LyX's exporter.
+    pub fn latex_options(&self) -> String {
+        let mut opts: Vec<String> = Vec::new();
+        if let Some(bb) = self.bounding_box() {
+            opts.push(format!("bb={bb}"));
+        }
+        if self.draft() {
+            opts.push("draft".to_string());
+        }
+        if self.clip() {
+            opts.push("clip".to_string());
+        }
+        let width = self.width();
+        let height = self.height();
+        if width.is_some() || height.is_some() {
+            if let Some(w) = width {
+                opts.push(format!("width={}", lyx_length_to_tex(&w)));
+            }
+            if self.keep_aspect_ratio() {
+                opts.push("keepaspectratio".to_string());
+            }
+        } else if let Some(s) = self.option("scale")
+            && let Ok(v) = s.trim().parse::<f32>()
+            && v.is_finite()
+            && (v - 100.0).abs() > 0.001
+        {
+            opts.push(format!("scale={}", trim_tex_float(v / 100.0)));
+        }
+        let angle = self.rotate_angle();
+        if angle.abs() > 0.0001 {
+            opts.push(format!("angle={}", trim_tex_float(angle)));
+            if let Some(origin) = rotate_origin_to_tex(&self.rotate_origin()) {
+                opts.push(format!("origin={origin}"));
             }
         }
-        self.options
-            .insert(0, format!("\tfilename {}", quote_if_needed(name)));
+        if let Some(h) = height {
+            opts.push(format!("height={}", lyx_length_to_tex(&h)));
+        }
+        if let Some(special) = self.special() {
+            opts.push(special.trim().to_string());
+        }
+        opts.join(",")
+    }
+}
+
+fn format_lyx_number(value: f32) -> String {
+    if (value.fract()).abs() < 0.001 {
+        format!("{}", value as i64)
+    } else {
+        trim_tex_float(value)
+    }
+}
+
+fn trim_tex_float(value: f32) -> String {
+    let mut s = format!("{value:.3}");
+    while s.contains('.') && s.ends_with('0') {
+        s.pop();
+    }
+    if s.ends_with('.') {
+        s.pop();
+    }
+    s
+}
+
+fn lyx_length_to_tex(raw: &str) -> String {
+    let t = raw.trim();
+    // LyX relative units: `50col%` is half the column width, `1.1em` is already TeX.
+    for (suffix, macro_name) in [
+        ("col%", "\\columnwidth"),
+        ("text%", "\\textwidth"),
+        ("line%", "\\linewidth"),
+        ("baselineskip%", "\\baselineskip"),
+    ] {
+        if let Some(num) = t.strip_suffix(suffix)
+            && let Ok(v) = num.trim().parse::<f32>()
+        {
+            let factor = trim_tex_float(v / 100.0);
+            if factor == "1" {
+                return macro_name.to_string();
+            }
+            return format!("{factor}{macro_name}");
+        }
+    }
+    if let Some(num) = t.strip_suffix('%')
+        && let Ok(v) = num.trim().parse::<f32>()
+    {
+        let factor = trim_tex_float(v / 100.0);
+        if factor == "1" {
+            return "\\columnwidth".to_string();
+        }
+        return format!("{factor}\\columnwidth");
+    }
+    if t.is_empty() || t.contains('\\') {
+        return t.to_string();
+    }
+    if t.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit() || c == '.')
+    {
+        for unit in ["cm", "mm", "in", "pt", "bp", "pc", "em", "ex", "px"] {
+            if t.ends_with(unit) {
+                return t.to_string();
+            }
+        }
+        return format!("{t}pt");
+    }
+    t.to_string()
+}
+
+fn rotate_origin_to_tex(origin: &str) -> Option<&'static str> {
+    match origin.trim() {
+        "" | "center" => Some("c"),
+        "leftBottom" => Some("bl"),
+        "rightBottom" => Some("br"),
+        "leftTop" => Some("tl"),
+        "rightTop" => Some("tr"),
+        "leftCenter" => Some("l"),
+        "rightCenter" => Some("r"),
+        "centerTop" => Some("t"),
+        "centerBottom" => Some("b"),
+        "baseline" => Some("baseline"),
+        "centerBaseline" => Some("B"),
+        _ => None,
     }
 }
 
@@ -849,12 +1121,14 @@ impl Table {
                     .collect()
             })
             .collect();
-        Self {
+        let mut table = Self {
             open_tag: "<lyxtabular version=\"3\" rows=\"0\" columns=\"0\">".to_string(),
             features: "<features tabularvalignment=\"middle\">".to_string(),
             columns,
             rows: cells,
-        }
+        };
+        table.sync_tags();
+        table
     }
     pub fn rows(&self) -> usize {
         self.rows.len()
@@ -884,6 +1158,184 @@ impl Table {
         b.set_plain_text(text);
         cell.blocks.push(b);
         true
+    }
+
+    fn default_cell_tag(col: usize, cols: usize) -> String {
+        format!(
+            "<cell alignment=\"center\" valignment=\"top\" topline=\"true\" bottomline=\"true\" leftline=\"true\"{} usebox=\"none\">",
+            if col + 1 == cols {
+                " rightline=\"true\""
+            } else {
+                ""
+            }
+        )
+    }
+
+    /// Insert a row at `at` (0..=rows), copying column count and column alignment.
+    pub fn insert_row(&mut self, at: usize) {
+        let cols = self.cols().max(1);
+        if self.rows.is_empty() {
+            self.rows.push(Vec::new());
+        }
+        let at = at.min(self.rows.len());
+        let row: Vec<TableCell> = (0..cols)
+            .map(|c| TableCell {
+                open_tag: Self::default_cell_tag(c, cols),
+                blocks: vec![Block::new("Plain Layout")],
+            })
+            .collect();
+        self.rows.insert(at, row);
+        self.sync_tags();
+    }
+
+    /// Insert a column at `at` (0..=cols).
+    pub fn insert_col(&mut self, at: usize) {
+        let cols = self.cols().max(1);
+        let at = at.min(cols);
+        let template = self
+            .columns
+            .get(at.min(cols.saturating_sub(1)))
+            .cloned()
+            .unwrap_or_else(|| {
+                "<column alignment=\"center\" valignment=\"top\" width=\"0pt\">".to_string()
+            });
+        self.columns.insert(at.min(self.columns.len()), template);
+        for row in &mut self.rows {
+            row.insert(
+                at.min(row.len()),
+                TableCell {
+                    open_tag: Self::default_cell_tag(at, cols + 1),
+                    blocks: vec![Block::new("Plain Layout")],
+                },
+            );
+        }
+        self.sync_tags();
+    }
+
+    /// Remove a row; the table always keeps at least one row.
+    pub fn remove_row(&mut self, at: usize) -> bool {
+        if self.rows.len() <= 1 || at >= self.rows.len() {
+            return false;
+        }
+        self.rows.remove(at);
+        self.sync_tags();
+        true
+    }
+
+    /// Remove a column; the table always keeps at least one column.
+    pub fn remove_col(&mut self, at: usize) -> bool {
+        let cols = self.cols();
+        if cols <= 1 || at >= cols {
+            return false;
+        }
+        if at < self.columns.len() {
+            self.columns.remove(at);
+        }
+        for row in &mut self.rows {
+            if at < row.len() {
+                row.remove(at);
+            }
+        }
+        self.sync_tags();
+        true
+    }
+
+    /// Set the LaTeX alignment of one column (left/center/right) on the column and cells.
+    pub fn set_column_alignment(&mut self, col: usize, alignment: &str) {
+        let alignment = match alignment {
+            "left" | "right" | "center" => alignment,
+            _ => "center",
+        };
+        if let Some(line) = self.columns.get_mut(col) {
+            *line = set_tag_attr(line, "alignment", alignment);
+        }
+        for row in &mut self.rows {
+            if let Some(cell) = row.get_mut(col) {
+                cell.open_tag = set_tag_attr(&cell.open_tag, "alignment", alignment);
+            }
+        }
+    }
+
+    /// Bring column/cell XML-ish tags in sync with the current row/column count and borders.
+    pub fn sync_tags(&mut self) {
+        let cols = self.cols();
+        while self.columns.len() < cols {
+            self.columns
+                .push("<column alignment=\"center\" valignment=\"top\" width=\"0pt\">".to_string());
+        }
+        self.columns.truncate(cols);
+        self.open_tag = set_tag_attr(&self.open_tag, "rows", &self.rows.len().to_string());
+        self.open_tag = set_tag_attr(&self.open_tag, "columns", &cols.to_string());
+        let align_of = |i: usize, columns: &[String]| {
+            columns
+                .get(i)
+                .and_then(|tag| tag_attr(tag, "alignment"))
+                .unwrap_or_else(|| "center".to_string())
+        };
+        let aligns: Vec<String> = (0..cols).map(|c| align_of(c, &self.columns)).collect();
+        let row_count = self.rows.len();
+        for (ri, row) in self.rows.iter_mut().enumerate() {
+            for (ci, cell) in row.iter_mut().enumerate() {
+                let mut tag = cell.open_tag.clone();
+                if let Some(a) = aligns.get(ci) {
+                    tag = set_tag_attr(&tag, "alignment", a);
+                }
+                let top = ri == 0;
+                let bottom = ri + 1 == row_count;
+                let left = ci == 0;
+                let right = ci + 1 == cols;
+                tag = set_tag_attr(&tag, "topline", if top { "true" } else { "false" });
+                tag = set_tag_attr(&tag, "bottomline", if bottom { "true" } else { "false" });
+                tag = set_tag_attr(&tag, "leftline", if left { "true" } else { "false" });
+                tag = set_tag_attr(&tag, "rightline", if right { "true" } else { "false" });
+                cell.open_tag = tag;
+            }
+            while row.len() < cols {
+                let c = row.len();
+                row.push(TableCell {
+                    open_tag: Self::default_cell_tag(c, cols),
+                    blocks: vec![Block::new("Plain Layout")],
+                });
+            }
+            row.truncate(cols);
+        }
+    }
+}
+
+fn tag_attr(tag: &str, key: &str) -> Option<String> {
+    let needle = format!("{key}=\"");
+    let start = tag.find(&needle)? + needle.len();
+    let end = tag[start..].find('"')? + start;
+    Some(tag[start..end].to_string())
+}
+
+fn set_tag_attr(tag: &str, key: &str, value: &str) -> String {
+    let needle = format!("{key}=\"");
+    if let Some(start) = tag.find(&needle) {
+        let rest = &tag[start + needle.len()..];
+        if let Some(end_rel) = rest.find('"') {
+            let end = start + needle.len() + end_rel;
+            let mut out = String::with_capacity(tag.len() + value.len());
+            out.push_str(&tag[..start]);
+            out.push_str(&needle);
+            out.push_str(value);
+            out.push_str(&tag[end..]);
+            return out;
+        }
+    }
+    // Insert before the closing `>`.
+    if let Some(close) = tag.rfind('>') {
+        let mut out = String::with_capacity(tag.len() + key.len() + value.len() + 4);
+        out.push_str(&tag[..close]);
+        out.push(' ');
+        out.push_str(key);
+        out.push_str("=\"");
+        out.push_str(value);
+        out.push('"');
+        out.push_str(&tag[close..]);
+        out
+    } else {
+        tag.to_string()
     }
 }
 
@@ -939,6 +1391,8 @@ impl Inline {
                 "Index" => format!("[index: {}]", nested_plain(n).trim()),
                 "VSpace" => String::new(),
                 "Caption" => format!("[caption: {}]", nested_plain(n).trim()),
+                "Float" => format!("[float {}: {}]", n.variant(), nested_plain(n).trim()),
+                "Box" => format!("[box {}: {}]", n.variant(), nested_plain(n).trim()),
                 _ => nested_plain(n),
             },
             Inline::Tabular { table } => {
@@ -1050,12 +1504,20 @@ pub fn quote_display(kind: &str) -> &'static str {
 }
 
 pub fn space_display(kind: &str) -> String {
-    match kind {
+    let k = kind.trim();
+    match k {
         "~" => "\u{00A0}".to_string(),
-        k if k.contains("thinspace") => "\u{2009}".to_string(),
+        "\\thinspace{}" | "thinspace" => "\u{2009}".to_string(),
+        "\\medspace{}" | "medspace" => "\u{205F}".to_string(),
+        "\\thickspace{}" | "thickspace" => "\u{2005}".to_string(),
+        "\\negthinspace{}" | "negthinspace" => "".to_string(),
+        "\\quad{}" | "quad" => "\u{2003}".to_string(),
+        "\\qquad{}" | "qquad" => "\u{2003}\u{2003}".to_string(),
+        "\\enskip{}" | "enskip" => "\u{2002}".to_string(),
         k if k.contains("hspace") => "\u{2003}".to_string(),
-        k if k.contains("space") => " ".to_string(),
+        k if k.contains("hfill") || k.contains("fill") => "\u{2003}".to_string(),
         k if k.contains("textvisiblespace") => "␣".to_string(),
+        k if k.contains("space") => " ".to_string(),
         _ => " ".to_string(),
     }
 }

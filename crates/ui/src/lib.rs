@@ -16,6 +16,7 @@ use latexcraft_core::{
 
 pub mod dialogs;
 pub mod editor;
+pub mod graphics;
 pub mod icons;
 pub mod math_render;
 pub mod theme;
@@ -89,6 +90,23 @@ pub trait Platform {
     fn read_asset(&self, _path: &str) -> Option<Vec<u8>> {
         None
     }
+    /// Store bytes for a referenced asset (web: picked image kept for preview/zip export).
+    fn store_asset(&mut self, _path: &str, _bytes: &[u8]) {}
+    /// Ask the user for an image file; the result arrives through [`Platform::poll_image`].
+    fn request_image(&mut self, _ctx: &egui::Context) {}
+    /// Take an image file chosen for the graphics dialog.
+    fn poll_image(&mut self) -> Option<OpenedFile> {
+        None
+    }
+}
+
+/// The action waiting for the user to save/discard unsaved changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnsavedAction {
+    New,
+    Open,
+    OpenPath(PathBuf),
+    Quit,
 }
 
 /// Which dialog is currently open.
@@ -119,6 +137,15 @@ pub enum DialogKind {
     },
     TexCode,
     Find,
+    Index,
+    Nomenclature,
+    Space,
+    Box,
+    Float,
+    TextProperties,
+    UnsavedChanges {
+        action: UnsavedAction,
+    },
 }
 
 /// Character formatting the toolbar toggles.
@@ -182,6 +209,8 @@ pub enum Action {
     OpenLoaded(OpenedFile),
     Status(String),
     SetDirty,
+    SaveAndContinue,
+    DiscardAndContinue,
     InsertGraphic(GraphicsInset),
     InsertTable(Table),
     InsertNote {
@@ -203,10 +232,21 @@ pub enum Action {
     },
 }
 
+/// Which graphics inset a dialog is editing, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphicsTarget {
+    pub path: Vec<usize>,
+    /// When editing a graphic inside a table cell: (row, column, cell block index).
+    pub cell: Option<(usize, usize, usize)>,
+    pub index: usize,
+}
+
 /// An equation being edited directly in the document (no dialog).
 #[derive(Clone, Debug)]
 pub struct InlineFormulaEdit {
     pub path: Vec<usize>,
+    /// When editing a formula inside a table cell: (row, column, cell block index).
+    pub cell: Option<(usize, usize, usize)>,
     pub index: usize,
     pub text: String,
     pub original: String,
@@ -246,21 +286,68 @@ pub struct LatexApp {
     pub formula_text: String,
     pub graphics_name: String,
     pub graphics_scale: String,
+    pub graphics_width: String,
+    pub graphics_height: String,
+    pub graphics_keep_aspect: bool,
+    pub graphics_rotate: String,
+    pub graphics_origin: String,
+    pub graphics_clip: bool,
+    pub graphics_draft: bool,
+    pub graphics_bbox: [String; 4],
+    pub graphics_special: String,
+    pub graphics_group: String,
+    pub graphics_lyxscale: String,
+    pub graphics_tab: u8,
+    pub graphics_target: Option<GraphicsTarget>,
+    pub(crate) image_assets: HashMap<String, Vec<u8>>,
+    pub(crate) image_textures: HashMap<String, graphics::ImageEntry>,
     pub link_url: String,
     pub link_text: String,
     pub label_name: String,
     pub ref_name: String,
+    pub ref_format: String,
     pub cite_key: String,
+    pub citation_command: String,
+    pub citation_after: String,
     pub include_name: String,
+    pub include_kind: String,
+    pub index_term: String,
+    pub nomencl_symbol: String,
+    pub nomencl_description: String,
+    pub space_kind: String,
+    pub space_length: String,
+    pub box_kind: String,
+    pub box_content: String,
+    pub float_kind: String,
+    pub float_caption: String,
+    pub float_content: String,
+    pub text_family: String,
+    pub text_series: String,
+    pub text_shape: String,
+    pub text_size: String,
+    pub text_color: String,
+    pub text_emph: bool,
+    pub text_noun: bool,
+    pub text_underline: bool,
+    pub text_strikeout: bool,
     pub tex_code: String,
     pub note_text: String,
     pub table_rows: usize,
     pub table_cols: usize,
+    pub table_align: String,
     pub settings_class: String,
     pub settings_language: String,
     pub settings_paper: String,
     pub settings_font: String,
     pub settings_preamble: String,
+    pub settings_tab: u8,
+    pub settings_orientation: String,
+    pub settings_spacing: String,
+    pub settings_use_geometry: bool,
+    pub settings_margin_left: String,
+    pub settings_margin_top: String,
+    pub settings_margin_right: String,
+    pub settings_margin_bottom: String,
     pub engine: Engine,
     pub compile_log: Option<String>,
     pub pdf: Option<Vec<u8>>,
@@ -271,6 +358,8 @@ pub struct LatexApp {
     fonts_installed: bool,
     pub inline_formula: Option<InlineFormulaEdit>,
     pub focus_request: Option<Vec<usize>>,
+    pub selected_cell: Option<(usize, usize, usize)>,
+    allow_close: bool,
 }
 
 impl LatexApp {
@@ -314,21 +403,73 @@ impl LatexApp {
             formula_text: String::new(),
             graphics_name: String::new(),
             graphics_scale: "100".to_string(),
+            graphics_width: String::new(),
+            graphics_height: String::new(),
+            graphics_keep_aspect: false,
+            graphics_rotate: "0".to_string(),
+            graphics_origin: "center".to_string(),
+            graphics_clip: false,
+            graphics_draft: false,
+            graphics_bbox: [
+                "0bp".to_string(),
+                "0bp".to_string(),
+                "0bp".to_string(),
+                "0bp".to_string(),
+            ],
+            graphics_special: String::new(),
+            graphics_group: String::new(),
+            graphics_lyxscale: "100".to_string(),
+            graphics_tab: 0,
+            graphics_target: None,
+            image_assets: HashMap::new(),
+            image_textures: HashMap::new(),
             link_url: String::new(),
             link_text: String::new(),
             label_name: String::new(),
             ref_name: String::new(),
+            ref_format: "ref".to_string(),
             cite_key: String::new(),
+            citation_command: "cite".to_string(),
+            citation_after: String::new(),
             include_name: String::new(),
+            include_kind: "include".to_string(),
+            index_term: String::new(),
+            nomencl_symbol: String::new(),
+            nomencl_description: String::new(),
+            space_kind: "~".to_string(),
+            space_length: "1em".to_string(),
+            box_kind: "Frameless".to_string(),
+            box_content: String::new(),
+            float_kind: "figure".to_string(),
+            float_caption: String::new(),
+            float_content: String::new(),
+            text_family: "default".to_string(),
+            text_series: "default".to_string(),
+            text_shape: "default".to_string(),
+            text_size: "default".to_string(),
+            text_color: String::new(),
+            text_emph: false,
+            text_noun: false,
+            text_underline: false,
+            text_strikeout: false,
             tex_code: String::new(),
             note_text: String::new(),
             table_rows: 3,
             table_cols: 3,
+            table_align: "center".to_string(),
             settings_class: "article".to_string(),
             settings_language: "english".to_string(),
             settings_paper: "default".to_string(),
             settings_font: "default".to_string(),
             settings_preamble: String::new(),
+            settings_tab: 0,
+            settings_orientation: "portrait".to_string(),
+            settings_spacing: "single".to_string(),
+            settings_use_geometry: false,
+            settings_margin_left: "2.5cm".to_string(),
+            settings_margin_top: "2cm".to_string(),
+            settings_margin_right: "3cm".to_string(),
+            settings_margin_bottom: "2.5cm".to_string(),
             engine: Engine::Auto,
             compile_log: None,
             pdf: None,
@@ -339,6 +480,8 @@ impl LatexApp {
             fonts_installed: false,
             inline_formula: None,
             focus_request: None,
+            selected_cell: None,
+            allow_close: false,
         };
         app.rebuild_cache();
         app
@@ -394,6 +537,54 @@ impl LatexApp {
             blocks = &mut b.deeper;
         }
         blocks.get_mut(*last)
+    }
+
+    /// The paragraph block a formula edit targets (top-level block or a table cell block).
+    pub fn formula_block(
+        &self,
+        path: &[usize],
+        cell: Option<(usize, usize, usize)>,
+    ) -> Option<&Block> {
+        match cell {
+            Some((r, c, bi)) => {
+                let block = self.block(path)?;
+                for run in &block.runs {
+                    if let Inline::Tabular { table } = run {
+                        return table
+                            .rows
+                            .get(r)
+                            .and_then(|row| row.get(c))
+                            .and_then(|cell| cell.blocks.get(bi));
+                    }
+                }
+                None
+            }
+            None => self.block(path),
+        }
+    }
+
+    /// Mutable form of [`Self::formula_block`], creating a missing cell block if needed.
+    pub fn formula_block_mut(
+        &mut self,
+        path: &[usize],
+        cell: Option<(usize, usize, usize)>,
+    ) -> Option<&mut Block> {
+        match cell {
+            Some((r, c, bi)) => {
+                let block = self.block_mut(path)?;
+                for run in &mut block.runs {
+                    if let Inline::Tabular { table } = run {
+                        let tc = table.rows.get_mut(r)?.get_mut(c)?;
+                        while tc.blocks.len() <= bi {
+                            tc.blocks.push(Block::new("Plain Layout"));
+                        }
+                        return tc.blocks.get_mut(bi);
+                    }
+                }
+                None
+            }
+            None => self.block_mut(path),
+        }
     }
 
     pub fn selected_block(&self) -> Option<&Block> {
@@ -455,6 +646,7 @@ impl LatexApp {
                 self.focus_prev = None;
                 self.inline_formula = None;
                 self.focus_request = None;
+                self.selected_cell = None;
                 self.rebuild_cache();
                 if let Some(p) = file.path {
                     self.recent.retain(|r| r != &p);
@@ -507,7 +699,7 @@ impl LatexApp {
         }
     }
 
-    fn save_current(&mut self) {
+    fn save_current(&mut self) -> bool {
         let format = if self
             .path
             .as_ref()
@@ -522,7 +714,7 @@ impl LatexApp {
             Ok(b) => b,
             Err(e) => {
                 self.status = e;
-                return;
+                return false;
             }
         };
         if let Some(path) = self.path.clone() {
@@ -530,11 +722,107 @@ impl LatexApp {
                 Ok(()) => {
                     self.dirty = false;
                     self.status = format!("Saved {}", path.display());
+                    true
                 }
-                Err(e) => self.status = format!("Save failed: {e}"),
+                Err(e) => {
+                    self.status = format!("Save failed: {e}");
+                    false
+                }
             }
         } else {
             self.save_as(format);
+            !self.dirty
+        }
+    }
+
+    fn reset_document(&mut self) {
+        self.doc = Document::new();
+        self.path = None;
+        self.file_name = "Untitled.lyx".to_string();
+        self.dirty = false;
+        self.undo.clear();
+        self.redo.clear();
+        self.selected = Some(vec![0]);
+        self.focus_prev = None;
+        self.compile_log = None;
+        self.pdf = None;
+        self.inline_formula = None;
+        self.focus_request = None;
+        self.selected_cell = None;
+        self.graphics_target = None;
+        self.image_textures.clear();
+        graphics::clear_dimensions();
+        self.rebuild_cache();
+        self.status = "New document created.".to_string();
+    }
+
+    fn open_path(&mut self, path: PathBuf) {
+        if let Ok(bytes) = std::fs::read(&path) {
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("document.lyx")
+                .to_string();
+            self.load_opened(OpenedFile {
+                name,
+                bytes,
+                path: Some(path),
+            });
+        }
+    }
+
+    fn request_open_checked(&mut self, ctx: &egui::Context) {
+        if self.dirty {
+            self.dialog = Some(DialogKind::UnsavedChanges {
+                action: UnsavedAction::Open,
+            });
+        } else {
+            self.backend.request_open(ctx);
+            self.status = "Choose a .lyx or .tex file…".to_string();
+        }
+    }
+
+    fn open_path_checked(&mut self, path: PathBuf) {
+        if self.dirty {
+            self.dialog = Some(DialogKind::UnsavedChanges {
+                action: UnsavedAction::OpenPath(path),
+            });
+        } else {
+            self.open_path(path);
+        }
+    }
+
+    fn quit_checked(&mut self, ctx: &egui::Context) {
+        if self.dirty {
+            self.dialog = Some(DialogKind::UnsavedChanges {
+                action: UnsavedAction::Quit,
+            });
+        } else {
+            self.allow_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    pub(crate) fn finish_unsaved(&mut self, ctx: &egui::Context, save: bool) {
+        let Some(DialogKind::UnsavedChanges { action }) = self.dialog.clone() else {
+            return;
+        };
+        if save && !self.save_current() {
+            self.dialog = Some(DialogKind::UnsavedChanges { action });
+            return;
+        }
+        self.dialog = None;
+        match action {
+            UnsavedAction::New => self.reset_document(),
+            UnsavedAction::Open => {
+                self.backend.request_open(ctx);
+                self.status = "Choose a .lyx or .tex file…".to_string();
+            }
+            UnsavedAction::OpenPath(path) => self.open_path(path),
+            UnsavedAction::Quit => {
+                self.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
     }
 
@@ -741,41 +1029,20 @@ impl LatexApp {
         for action in actions {
             match action {
                 Action::New => {
-                    self.doc = Document::new();
-                    self.path = None;
-                    self.file_name = "Untitled.lyx".to_string();
-                    self.dirty = false;
-                    self.undo.clear();
-                    self.redo.clear();
-                    self.selected = Some(vec![0]);
-                    self.focus_prev = None;
-                    self.compile_log = None;
-                    self.pdf = None;
-                    self.inline_formula = None;
-                    self.focus_request = None;
-                    self.rebuild_cache();
-                    self.status = "New document created.".to_string();
-                }
-                Action::Open => {
-                    self.backend.request_open(ctx);
-                    self.status = "Choose a .lyx or .tex file…".to_string();
-                }
-                Action::OpenPath(path) => {
-                    if let Ok(bytes) = std::fs::read(&path) {
-                        let name = path
-                            .file_name()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("document.lyx")
-                            .to_string();
-                        self.load_opened(OpenedFile {
-                            name,
-                            bytes,
-                            path: Some(path),
+                    if self.dirty {
+                        self.dialog = Some(DialogKind::UnsavedChanges {
+                            action: UnsavedAction::New,
                         });
+                    } else {
+                        self.reset_document();
                     }
                 }
+                Action::Open => self.request_open_checked(ctx),
+                Action::OpenPath(path) => self.open_path_checked(path),
                 Action::OpenLoaded(file) => self.load_opened(file),
-                Action::Save => self.save_current(),
+                Action::Save => {
+                    let _ = self.save_current();
+                }
                 Action::SaveAs => self.save_as(SaveFormat::Lyx),
                 Action::ExportTex => self.save_as(SaveFormat::Tex),
                 Action::ExportZip => self.save_as(SaveFormat::Zip),
@@ -786,9 +1053,7 @@ impl LatexApp {
                         self.compile(view);
                     }
                 }
-                Action::Quit => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
+                Action::Quit => self.quit_checked(ctx),
                 Action::Undo => self.undo_action(),
                 Action::Redo => self.redo_action(),
                 Action::ToggleFind => {
@@ -997,6 +1262,8 @@ impl LatexApp {
                 }
                 Action::Status(msg) => self.status = msg,
                 Action::SetDirty => self.dirty = true,
+                Action::SaveAndContinue => self.finish_unsaved(ctx, true),
+                Action::DiscardAndContinue => self.finish_unsaved(ctx, false),
             }
         }
         self.refresh_title(ctx);
@@ -1272,6 +1539,14 @@ fn remove_block(blocks: &mut Vec<Block>, path: &[usize]) {
 
 impl eframe::App for LatexApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.dirty && !self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if !matches!(self.dialog, Some(DialogKind::UnsavedChanges { .. })) {
+                self.dialog = Some(DialogKind::UnsavedChanges {
+                    action: UnsavedAction::Quit,
+                });
+            }
+        }
         if !self.fonts_installed {
             math_render::install_fonts(ctx);
             self.fonts_installed = true;
@@ -1283,11 +1558,15 @@ impl eframe::App for LatexApp {
         if let Some(file) = self.backend.poll_open() {
             self.load_opened(file);
         }
+        if let Some(file) = self.backend.poll_image() {
+            self.apply_picked_image(ctx, file);
+        }
         if self.backend.take_save_request() {
-            self.save_current();
+            let _ = self.save_current();
         }
         self.backend
             .prefetch_assets(&latexcraft_core::referenced_files(&self.doc));
+        self.prepare_graphics(ctx);
         self.handle_shortcuts(ctx);
         self.refresh_title(ctx);
         theme::apply(ctx, &self.palette);
@@ -1549,6 +1828,13 @@ impl LatexApp {
                                 Action::ToggleFmt(FmtToggle::Reset),
                             );
                         });
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Text Properties…",
+                            "",
+                            Action::OpenDialog(DialogKind::TextProperties),
+                        );
                     });
                     ui.menu_button("View", |ui| {
                         let outline_label = if self.show_outline {
@@ -1721,6 +2007,43 @@ impl LatexApp {
                                 "",
                                 Action::OpenDialog(DialogKind::Include),
                             );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Index Entry…",
+                                "",
+                                Action::OpenDialog(DialogKind::Index),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "Nomenclature Entry…",
+                                "",
+                                Action::OpenDialog(DialogKind::Nomenclature),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "List of Index Entries",
+                                "",
+                                Action::InsertCommand(CommandInset {
+                                    kind: "index_print".into(),
+                                    props: vec![("LatexCommand".into(), "printindex".into())],
+                                }),
+                            );
+                            Self::menu_item(
+                                ui,
+                                actions,
+                                "List of Nomenclatures",
+                                "",
+                                Action::InsertCommand(CommandInset {
+                                    kind: "nomencl_print".into(),
+                                    props: vec![(
+                                        "LatexCommand".into(),
+                                        "printnomenclature".into(),
+                                    )],
+                                }),
+                            );
                         });
                         Self::menu_item(
                             ui,
@@ -1735,6 +2058,20 @@ impl LatexApp {
                             "Graphics…",
                             "",
                             Action::OpenDialog(DialogKind::Graphics),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Box…",
+                            "",
+                            Action::OpenDialog(DialogKind::Box),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Float…",
+                            "",
+                            Action::OpenDialog(DialogKind::Float),
                         );
                         Self::menu_item(
                             ui,
@@ -1803,6 +2140,13 @@ impl LatexApp {
                                 length: None,
                                 fmt: CharFmt::default(),
                             }),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Space…",
+                            "",
+                            Action::OpenDialog(DialogKind::Space),
                         );
                         ui.separator();
                         ui.menu_button("List / Paragraph Layout", |ui| {

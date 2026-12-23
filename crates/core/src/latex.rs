@@ -125,6 +125,12 @@ struct Exporter {
     paper_size: String,
     font_size: String,
     orientation: String,
+    use_geometry: bool,
+    margin_left: Option<String>,
+    margin_right: Option<String>,
+    margin_top: Option<String>,
+    margin_bottom: Option<String>,
+    spacing: String,
     non_tex_fonts: bool,
     preamble_text: Option<String>,
 }
@@ -155,6 +161,24 @@ impl Exporter {
             paper_size: doc.header.paper_size(),
             font_size: doc.header.font_size(),
             orientation: doc.header.get("paperorientation").unwrap_or_default(),
+            use_geometry: doc.header.use_geometry(),
+            margin_left: doc
+                .header
+                .get("leftmargin")
+                .filter(|v| !v.trim().is_empty()),
+            margin_right: doc
+                .header
+                .get("rightmargin")
+                .filter(|v| !v.trim().is_empty()),
+            margin_top: doc.header.get("topmargin").filter(|v| !v.trim().is_empty()),
+            margin_bottom: doc
+                .header
+                .get("bottommargin")
+                .filter(|v| !v.trim().is_empty()),
+            spacing: doc
+                .header
+                .get("spacing")
+                .unwrap_or_else(|| "single".to_string()),
             non_tex_fonts: doc.header.use_non_tex_fonts(),
             preamble_text: doc.header.preamble(),
         }
@@ -447,7 +471,15 @@ impl Exporter {
                 let mut placement = String::new();
                 for opt in &n.opts {
                     if let Some(p) = opt.trim().strip_prefix("placement ") {
-                        placement = p.trim().to_string();
+                        placement = match p.trim() {
+                            "document" | "default" => String::new(),
+                            "top" => "t".to_string(),
+                            "bottom" => "b".to_string(),
+                            "here" => "h".to_string(),
+                            "here_definitely" => "H".to_string(),
+                            "page" => "p".to_string(),
+                            other => other.to_string(),
+                        };
                     }
                 }
                 let inner = self.nested_inline_text(&n.blocks);
@@ -533,6 +565,58 @@ impl Exporter {
             "% Created by LaTeXCraft (https://github.com/tizbac/latexcraft), LyX-compatible.\n",
         );
         out.push_str(&self.document_class_real());
+        let has_geometry = self.use_geometry
+            && (self.margin_left.is_some()
+                || self.margin_right.is_some()
+                || self.margin_top.is_some()
+                || self.margin_bottom.is_some());
+        if has_geometry {
+            let mut geom_opts = Vec::new();
+            if self.orientation == "landscape" {
+                geom_opts.push("landscape".to_string());
+            }
+            match self.paper_size.as_str() {
+                "a4" => geom_opts.push("a4paper".to_string()),
+                "letter" => geom_opts.push("letterpaper".to_string()),
+                "a5" => geom_opts.push("a5paper".to_string()),
+                "b5" => geom_opts.push("b5paper".to_string()),
+                _ => {}
+            }
+            if geom_opts.is_empty() {
+                out.push_str("\\usepackage{geometry}\n");
+            } else {
+                out.push_str(&format!(
+                    "\\usepackage[{}]{{geometry}}\n",
+                    geom_opts.join(",")
+                ));
+            }
+            let mut parts = Vec::new();
+            if let Some(v) = &self.margin_top {
+                parts.push(format!("tmargin={}", v.trim()));
+            }
+            if let Some(v) = &self.margin_bottom {
+                parts.push(format!("bmargin={}", v.trim()));
+            }
+            if let Some(v) = &self.margin_left {
+                parts.push(format!("lmargin={}", v.trim()));
+            }
+            if let Some(v) = &self.margin_right {
+                parts.push(format!("rmargin={}", v.trim()));
+            }
+            out.push_str(&format!("\\geometry{{{}}}\n", parts.join(",")));
+        }
+        match self.spacing.trim() {
+            "onehalf" | "onehalfspacing" => {
+                out.push_str("\\usepackage{setspace}\n\\onehalfspacing\n");
+            }
+            "double" | "doublespacing" => {
+                out.push_str("\\usepackage{setspace}\n\\doublespacing\n");
+            }
+            "other" => {
+                out.push_str("\\usepackage{setspace}\n");
+            }
+            _ => {}
+        }
         if self.non_tex_fonts {
             out.push_str("\\usepackage{fontspec}\n");
         } else {
@@ -600,15 +684,22 @@ impl Exporter {
                 opts.push(format!("{}pt", self.font_size));
             }
         }
-        match self.paper_size.as_str() {
-            "a4" => opts.push("a4paper".to_string()),
-            "letter" => opts.push("letterpaper".to_string()),
-            "a5" => opts.push("a5paper".to_string()),
-            "b5" => opts.push("b5paper".to_string()),
-            _ => {}
-        }
-        if self.orientation == "landscape" {
-            opts.push("landscape".to_string());
+        let has_geometry = self.use_geometry
+            && (self.margin_left.is_some()
+                || self.margin_right.is_some()
+                || self.margin_top.is_some()
+                || self.margin_bottom.is_some());
+        if !has_geometry {
+            match self.paper_size.as_str() {
+                "a4" => opts.push("a4paper".to_string()),
+                "letter" => opts.push("letterpaper".to_string()),
+                "a5" => opts.push("a5paper".to_string()),
+                "b5" => opts.push("b5paper".to_string()),
+                _ => {}
+            }
+            if self.orientation == "landscape" {
+                opts.push("landscape".to_string());
+            }
         }
         if opts.is_empty() {
             format!("\\documentclass{{{}}}\n", self.class)
@@ -754,12 +845,24 @@ fn special_char_tex(name: &str, ex: &mut Exporter) -> String {
 }
 
 fn space_tex(kind: &str, length: Option<&str>) -> String {
-    match kind {
+    let k = kind.trim();
+    match k {
         "~" => "~".to_string(),
-        k if k.contains("thinspace") => "\\,".to_string(),
-        k if k.contains("textvisiblespace") => "\\textvisiblespace{}".to_string(),
-        k if k.contains("hfill") => "\\hfill{}".to_string(),
+        "\\thinspace{}" | "thinspace" => "\\,".to_string(),
+        "\\medspace{}" | "medspace" => "\\:".to_string(),
+        "\\thickspace{}" | "thickspace" => "\\;".to_string(),
+        "\\negthinspace{}" | "negthinspace" => "\\!".to_string(),
+        "\\negmedspace{}" | "negmedspace" => "\\negmedspace{}".to_string(),
+        "\\negthickspace{}" | "negthickspace" => "\\negthickspace{}".to_string(),
+        "\\enskip{}" | "enskip" => "\\enskip{}".to_string(),
+        "\\quad{}" | "quad" => "\\quad{}".to_string(),
+        "\\qquad{}" | "qquad" => "\\qquad{}".to_string(),
+        "\\hfill{}" | "hfill" => "\\hfill{}".to_string(),
+        "\\dotfill{}" | "dotfill" => "\\dotfill{}".to_string(),
+        "\\hrulefill{}" | "hrulefill" => "\\hrulefill{}".to_string(),
+        "\\textvisiblespace{}" | "textvisiblespace" => "\\textvisiblespace{}".to_string(),
         k if k.contains("hspace") => match length {
+            Some(l) if l.trim() == "\\fill" => "\\hspace*{\\fill}".to_string(),
             Some(l) => format!("\\hspace*{{{l}}}"),
             None => "\\hspace*{1em}".to_string(),
         },
@@ -833,10 +936,15 @@ fn command_tex(cmd: &CommandInset, ex: &mut Exporter) -> String {
         "citation" => {
             let key = cmd.unquoted("key").unwrap_or_default();
             let after = cmd.unquoted("after").unwrap_or_default();
+            let c = match latex_cmd.as_str() {
+                "citep" | "citet" | "citealt" | "citealp" | "citeauthor" | "citeyear"
+                | "citeyearpar" | "Citet" | "Citep" | "Citealt" | "Citealp" => latex_cmd.as_str(),
+                _ => "cite",
+            };
             if after.is_empty() {
-                format!("\\cite{{{key}}}")
+                format!("\\{c}{{{key}}}")
             } else {
-                format!("\\cite[{after}]{{{key}}}")
+                format!("\\{c}[{after}]{{{key}}}")
             }
         }
         "bibitem" => {
@@ -866,51 +974,12 @@ fn command_tex(cmd: &CommandInset, ex: &mut Exporter) -> String {
 fn graphics_tex(g: &GraphicsInset, ex: &mut Exporter) -> String {
     ex.uses.insert("graphics");
     let file = g.filename().unwrap_or_default();
-    let mut opts = Vec::new();
-    if let Some(s) = g.option("scale")
-        && let Ok(v) = s.parse::<f32>()
-    {
-        opts.push(format!("scale={:.3}", v / 100.0));
-    }
-    if let Some(w) = g.option("width") {
-        opts.push(format!("width={}", width_to_tex(&w)));
-    }
-    if let Some(h) = g.option("height") {
-        opts.push(format!("height={}", width_to_tex(&h)));
-    }
-    if let Some(a) = g.option("rotateAngle") {
-        opts.push(format!("angle={a}"));
-    }
-    if g.option("keepAspectRatio").is_some_and(|v| v == "true") {
-        opts.push("keepaspectratio".to_string());
-    }
+    let opts = g.latex_options();
     if opts.is_empty() {
         format!("\\includegraphics{{{file}}}")
     } else {
-        format!("\\includegraphics[{}]{{{file}}}", opts.join(","))
+        format!("\\includegraphics[{opts}]{{{file}}}")
     }
-}
-
-fn width_to_tex(w: &str) -> String {
-    let t = w.trim();
-    if let Some(num) = t.strip_suffix('%')
-        && let Ok(v) = num.parse::<f32>()
-    {
-        return format!("{:.3}\\textwidth", v / 100.0);
-    }
-    if t.chars().next().is_some_and(|c| c.is_ascii_digit()) && !t.contains('\\') {
-        if t.ends_with("cm")
-            || t.ends_with("mm")
-            || t.ends_with("in")
-            || t.ends_with("pt")
-            || t.ends_with("em")
-            || t.ends_with("ex")
-        {
-            return t.to_string();
-        }
-        return format!("{t}pt");
-    }
-    t.to_string()
 }
 
 fn ert_tex(blocks: &[Block]) -> String {

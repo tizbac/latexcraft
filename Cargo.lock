@@ -2479,6 +2479,7 @@ dependencies = [
  "craft-theme",
  "eframe",
  "egui",
+ "image",
  "latexcraft-core",
  "latexcraft-math",
  "log",

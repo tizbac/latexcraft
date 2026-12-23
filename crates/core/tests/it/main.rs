@@ -153,3 +153,239 @@ fn system_latex_compiles_simple_document() {
     let pdf = result.pdf.expect("pdf bytes");
     assert!(pdf.starts_with(b"%PDF"));
 }
+
+#[test]
+fn graphics_options_match_lyx_latex_export() {
+    let mut g = GraphicsInset::new("plot.png");
+    g.set_option("scale", Some("50"));
+    g.set_option("width", Some("50col%"));
+    g.set_option("height", Some("2cm"));
+    g.set_flag("keepAspectRatio", true);
+    g.set_option("rotateAngle", Some("30"));
+    g.set_option("rotateOrigin", Some("center"));
+    g.set_flag("clip", true);
+    g.set_option("BoundingBox", Some("0bp 0bp 100bp 50bp"));
+    g.set_flag("draft", true);
+    g.set_option("special", Some("height=2.5in"));
+    g.normalize();
+    // LyX 2.4.3: lyx -e latex on the same inset produces this option list.
+    assert_eq!(
+        g.latex_options(),
+        "bb=0bp 0bp 100bp 50bp,draft,clip,width=0.5\\columnwidth,keepaspectratio,angle=30,origin=c,height=2cm,height=2.5in"
+    );
+    let mut scale_only = GraphicsInset::new("plot.png");
+    scale_only.set_scale_percent(70.0);
+    assert_eq!(scale_only.latex_options(), "scale=0.7");
+    scale_only.set_option("width", Some("4cm"));
+    assert_eq!(scale_only.latex_options(), "width=4cm");
+    scale_only.remove_option("width");
+    scale_only.set_scale_percent(100.0);
+    assert_eq!(scale_only.latex_options(), "");
+    // Updating an existing option must keep exactly one line.
+    scale_only.set_filename("other.png");
+    scale_only.set_filename("final.png");
+    assert_eq!(scale_only.filename().as_deref(), Some("final.png"));
+    assert_eq!(
+        scale_only
+            .options
+            .iter()
+            .filter(|l| l.trim_start().starts_with("filename"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn table_cell_math_round_trips_through_lyx_and_latex() {
+    let mut doc = Document::new();
+    doc.blocks.clear();
+    let mut b = Block::new("Standard");
+    let mut table = Table::new(1, 2);
+    let mut cell = Block::new("Plain Layout");
+    cell.runs.push(Inline::Text {
+        text: "Value ".into(),
+        fmt: CharFmt::default(),
+    });
+    cell.runs.push(Inline::Formula {
+        source: "$x^2+2=\\frac{6}{3}$".into(),
+    });
+    table.rows[0][0].blocks = vec![cell];
+    table.set_cell_text(0, 1, "Result");
+    b.runs.push(Inline::Tabular { table });
+    doc.blocks.push(b);
+    let lyx = write_lyx(&doc);
+    assert!(lyx.contains("\\begin_inset Formula $x^2+2=\\frac{6}{3}$"));
+    let back = parse_lyx(&lyx).expect("parse");
+    let parsed = back
+        .blocks
+        .iter()
+        .find_map(|b| {
+            b.runs.iter().find_map(|r| match r {
+                Inline::Tabular { table } => Some(table.clone()),
+                _ => None,
+            })
+        })
+        .expect("table");
+    assert!(parsed.rows[0][0].blocks.iter().any(|b| {
+        b.runs
+            .iter()
+            .any(|r| matches!(r, Inline::Formula { source } if source.contains("\\frac{6}{3}")))
+    }));
+    let tex = export_latex(&back);
+    assert!(tex.contains("Value $x^2+2=\\frac{6}{3}$ & Result"));
+}
+
+#[test]
+fn graphics_inset_round_trips_with_unknown_options() {
+    let mut doc = Document::new();
+    doc.blocks[0].runs.push(Inline::Graphics(GraphicsInset {
+        options: vec![
+            "filename images/plot.png".into(),
+            "width 45col%".into(),
+            "keepAspectRatio".into(),
+            "rotateAngle 15".into(),
+            "rotateOrigin leftBottom".into(),
+            "groupId \"my group\"".into(),
+            "customFutureOption 42".into(),
+        ],
+    }));
+    let lyx = write_lyx(&doc);
+    let back = parse_lyx(&lyx).expect("parse");
+    let g = back.blocks[0]
+        .runs
+        .iter()
+        .find_map(|r| match r {
+            Inline::Graphics(g) => Some(g.clone()),
+            _ => None,
+        })
+        .expect("graphics");
+    assert_eq!(g.filename().as_deref(), Some("images/plot.png"));
+    assert_eq!(g.width().as_deref(), Some("45col%"));
+    assert_eq!(g.rotate_angle(), 15.0);
+    assert_eq!(g.rotate_origin(), "leftBottom");
+    assert_eq!(g.group_id().as_deref(), Some("my group"));
+    assert_eq!(g.option("customFutureOption").as_deref(), Some("42"));
+    let tex = export_latex(&back);
+    assert!(tex.contains("\\includegraphics[width=0.45\\columnwidth,keepaspectratio,angle=15,origin=bl]{images/plot.png}"));
+}
+
+#[test]
+fn table_row_column_operations_keep_tags_in_sync() {
+    let mut table = Table::new(2, 2);
+    table.set_column_alignment(0, "left");
+    table.insert_row(1);
+    table.insert_col(1);
+    assert_eq!(table.rows(), 3);
+    assert_eq!(table.cols(), 3);
+    assert!(table.columns[0].contains("alignment=\"left\""));
+    assert!(table.rows[0][0].open_tag.contains("alignment=\"left\""));
+    assert!(table.remove_row(0));
+    assert!(table.remove_col(0));
+    assert_eq!(table.rows(), 2);
+    assert_eq!(table.cols(), 2);
+    assert!(table.remove_col(0));
+    assert_eq!(table.cols(), 1);
+    assert!(!table.remove_col(0));
+    let mut one = Table::new(1, 1);
+    assert!(!one.remove_row(0));
+    assert!(!one.remove_col(0));
+    // Round-trip through .lyx after edits.
+    let mut doc = Document::new();
+    doc.blocks[0].runs.push(Inline::Tabular { table });
+    let back = parse_lyx(&write_lyx(&doc)).expect("parse");
+    let g = back.blocks[0]
+        .runs
+        .iter()
+        .find_map(|r| match r {
+            Inline::Tabular { table } => Some(table),
+            _ => None,
+        })
+        .expect("table");
+    assert_eq!((g.rows(), g.cols()), (2, 1));
+}
+
+#[test]
+fn geometry_spacing_and_float_export_match_lyx_conventions() {
+    let mut doc = Document::new();
+    doc.header.set("use_geometry", "true");
+    doc.header.set("leftmargin", "2.5cm");
+    doc.header.set("topmargin", "2cm");
+    doc.header.set("rightmargin", "3cm");
+    doc.header.set("bottommargin", "2.5cm");
+    doc.header.set("papersize", "a4");
+    doc.header.set("paperorientation", "landscape");
+    doc.header.set("spacing", "onehalf");
+    doc.blocks.clear();
+    let mut p = Block::new("Standard");
+    p.runs.push(Inline::Text {
+        text: "Hello".into(),
+        fmt: CharFmt::default(),
+    });
+    doc.blocks.push(p);
+    let tex = export_latex(&doc);
+    assert!(tex.contains("\\usepackage[landscape,a4paper]{geometry}"));
+    assert!(tex.contains("\\geometry{tmargin=2cm,bmargin=2.5cm,lmargin=2.5cm,rmargin=3cm}"));
+    assert!(tex.contains("\\usepackage{setspace}"));
+    assert!(tex.contains("\\onehalfspacing"));
+    assert!(!tex.contains("\\documentclass[landscape"));
+    // Float with LyX's default placement "document" must not emit [document].
+    let mut doc2 = Document::new();
+    doc2.blocks.clear();
+    let mut cap = Block::new("Plain Layout");
+    cap.set_plain_text("My caption");
+    let caption = NestedInset {
+        kind: "Caption Standard".into(),
+        opts: vec![],
+        blocks: vec![cap],
+        raw_body: vec![],
+    };
+    let mut float_blocks = vec![Block::new("Plain Layout")];
+    let mut cap_wrap = Block::new("Plain Layout");
+    cap_wrap.runs.push(Inline::Nested(caption));
+    float_blocks.push(cap_wrap);
+    let mut b = Block::new("Standard");
+    b.runs.push(Inline::Nested(NestedInset {
+        kind: "Float figure".into(),
+        opts: vec!["placement document".into(), "wide false".into()],
+        blocks: float_blocks,
+        raw_body: vec![],
+    }));
+    doc2.blocks.push(b);
+    let tex2 = export_latex(&doc2);
+    assert!(tex2.contains("\\begin{figure}"));
+    assert!(!tex2.contains("\\begin{figure}[document]"));
+    assert!(tex2.contains("\\caption{My caption}"));
+}
+
+#[test]
+fn citation_command_spaces_and_nomenclature_exports() {
+    let mut doc = Document::new();
+    doc.blocks[0].runs.push(Inline::Command(CommandInset {
+        kind: "citation".into(),
+        props: vec![
+            ("LatexCommand".into(), "citep".into()),
+            ("key".into(), "\"knuth1984,lamport1994\"".into()),
+            ("after".into(), "\"p. 42\"".into()),
+        ],
+    }));
+    doc.blocks[0].runs.push(Inline::Space {
+        kind: "\\quad{}".into(),
+        length: None,
+        fmt: CharFmt::default(),
+    });
+    doc.blocks[0].runs.push(Inline::Command(CommandInset {
+        kind: "nomenclature".into(),
+        props: vec![
+            ("LatexCommand".into(), "nomenclature".into()),
+            ("symbol".into(), "\"$\\\\alpha$\"".into()),
+            ("description".into(), "\"angle\"".into()),
+        ],
+    }));
+    let tex = export_latex(&doc);
+    assert!(
+        tex.contains("\\citep[p. 42]{knuth1984,lamport1994}"),
+        "{tex}"
+    );
+    assert!(tex.contains("\\quad{}"));
+    assert!(tex.contains("\\nomenclature{$\\alpha$}{angle}"));
+}

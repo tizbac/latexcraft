@@ -19,3 +19,4 @@ egui = { workspace = true, features = ["default_fonts"] }
 eframe = { workspace = true }
 log = "0.4"
 web-time = { workspace = true }
+image = { workspace = true }

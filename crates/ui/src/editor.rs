@@ -6,7 +6,7 @@ use crate::{Action, FmtToggle, InlineFormulaEdit, LatexApp};
 use eframe::egui;
 use egui::text::LayoutJob;
 use egui::{Align2, Color32, FontFamily, FontId, Stroke, TextFormat, Ui};
-use latexcraft_core::{Align, Block, CharFmt, Inline, Table, TableCell};
+use latexcraft_core::{Align, Block, CharFmt, GraphicsInset, Inline, TableCell};
 
 #[derive(Clone)]
 struct LayoutStyle {
@@ -47,11 +47,11 @@ fn style_for(layout: &str, zoom: f32) -> LayoutStyle {
         "Quote" | "Quotation" | "Verse" => 28.0,
         _ => 0.0,
     };
-    let top_space = match layout {
+    let top_space = match layout.trim_end_matches('*') {
         "Title" => 8.0,
-        "Section" | "Chapter" | "Part" | "Section*" => 14.0,
-        "Subsection" | "Subsection*" => 8.0,
-        "Subsubsection" | "Subsubsection*" => 5.0,
+        "Section" | "Chapter" | "Part" => 14.0,
+        "Subsection" => 8.0,
+        "Subsubsection" => 5.0,
         _ => 2.0,
     };
     LayoutStyle {
@@ -122,6 +122,7 @@ pub(crate) fn ui_text(block: &Block) -> String {
     for run in &block.runs {
         match run {
             Inline::Formula { source } => out.push_str(&math_render_placeholder(source)),
+            Inline::Graphics(g) => out.push_str(&crate::graphics::placeholder(g)),
             _ => out.push_str(&run.display_text()),
         }
     }
@@ -144,6 +145,7 @@ fn math_render_placeholder(source: &str) -> String {
 fn ui_run_len(run: &Inline) -> usize {
     match run {
         Inline::Formula { source } => math_render_placeholder(source).len(),
+        Inline::Graphics(g) => crate::graphics::placeholder(g).len(),
         _ => run.display_text().len(),
     }
 }
@@ -154,6 +156,7 @@ struct UiSpan {
     end: usize,
     fmt: CharFmt,
     formula: bool,
+    graphics: bool,
     height_em: f32,
 }
 
@@ -167,10 +170,12 @@ fn ui_spans(block: &Block) -> Vec<UiSpan> {
             continue;
         }
         let formula = matches!(run, Inline::Formula { .. });
+        let graphics = matches!(run, Inline::Graphics(_));
         let height_em = match run {
             Inline::Formula { source } => crate::math_render::layout_cached(source)
                 .map(|l| l.total_height())
                 .unwrap_or(1.25),
+            Inline::Graphics(g) => crate::graphics::display_size_em(g).1,
             _ => 0.0,
         };
         let fmt = run.fmt().cloned().unwrap_or_default();
@@ -179,6 +184,7 @@ fn ui_spans(block: &Block) -> Vec<UiSpan> {
             end: pos + len,
             fmt,
             formula,
+            graphics,
             height_em,
         });
         pos += len;
@@ -193,6 +199,118 @@ fn fmt_at(spans: &[UiSpan], offset: usize) -> CharFmt {
         }
     }
     spans.last().map(|s| s.fmt.clone()).unwrap_or_default()
+}
+
+#[derive(Clone, Copy)]
+struct GlyphHit {
+    x: f32,
+    baseline: f32,
+    row_top: f32,
+    row_height: f32,
+    width_px: f32,
+    obj: usize,
+}
+
+/// Find transparent placeholders (formula/graphics sentinels) in a laid-out TextEdit galley.
+fn sentinel_hits(galley_pos: egui::Pos2, galley: &egui::Galley) -> Vec<GlyphHit> {
+    let sentinel = crate::math_render::sentinel();
+    let mut hits = Vec::new();
+    let mut obj = 0usize;
+    for row in &galley.rows {
+        let mut gi = 0usize;
+        while gi < row.glyphs.len() {
+            let g = &row.glyphs[gi];
+            if g.chr == sentinel {
+                let x = galley_pos.x + row.pos.x + g.pos.x;
+                let baseline = galley_pos.y + row.pos.y + g.pos.y;
+                let mut width_px = g.advance_width;
+                let mut k = gi + 1;
+                while k < row.glyphs.len() && row.glyphs[k].chr == '\u{00A0}' {
+                    width_px += row.glyphs[k].advance_width;
+                    k += 1;
+                }
+                hits.push(GlyphHit {
+                    x,
+                    baseline,
+                    row_top: galley_pos.y + row.pos.y,
+                    row_height: row.size.y,
+                    width_px,
+                    obj,
+                });
+                obj += 1;
+                gi = k;
+                continue;
+            }
+            gi += 1;
+        }
+    }
+    hits
+}
+
+enum BlockObject {
+    Formula { run_index: usize, source: String },
+    Graphic { run_index: usize, g: GraphicsInset },
+}
+
+fn block_objects(block: &Block) -> Vec<BlockObject> {
+    block
+        .runs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| match r {
+            Inline::Formula { source } => Some(BlockObject::Formula {
+                run_index: i,
+                source: source.clone(),
+            }),
+            Inline::Graphics(g) => Some(BlockObject::Graphic {
+                run_index: i,
+                g: g.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+fn graphic_hit_rect(hit: &GlyphHit, g: &GraphicsInset, base_size: f32) -> egui::Rect {
+    let (w_em, h_em) = crate::graphics::display_size_em(g);
+    let w_px = (hit.width_px.max(w_em * base_size * 0.55)).max(6.0);
+    let h_px = (w_px * h_em / w_em.max(0.01)).min(hit.row_height.max(h_em * base_size));
+    let top = hit.row_top + ((hit.row_height - h_px) / 2.0).max(0.0);
+    egui::Rect::from_min_size(egui::pos2(hit.x, top), egui::vec2(w_px, h_px))
+}
+
+/// Byte range formatted by text operations: the selection, or the word at the caret, or
+/// the whole paragraph when the caret is not in a word.
+fn selection_bounds(selection_range: Option<(usize, usize)>, flat: &str) -> (usize, usize) {
+    let total = flat.len();
+    let (mut start, mut end) = selection_range.unwrap_or((0, total));
+    if start == end {
+        let caret = start.min(total);
+        let before = flat[..caret]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !c.is_alphanumeric() && *c != '\'')
+            .map(|(i, c)| i + c.len_utf8())
+            .unwrap_or(0);
+        let after = flat[caret..]
+            .char_indices()
+            .find(|(_, c)| !c.is_alphanumeric() && *c != '\'')
+            .map(|(i, _)| caret + i)
+            .unwrap_or(total);
+        if after > before {
+            start = before;
+            end = after;
+        } else {
+            start = 0;
+            end = total;
+        }
+    }
+    start = start.min(total);
+    end = end.min(total);
+    if start > end {
+        std::mem::swap(&mut start, &mut end);
+    }
+    (start, end)
 }
 
 /// If a block holds only one displayed equation, return its run index and source.
@@ -219,7 +337,13 @@ fn render_inline_editor(
     anchor: egui::Rect,
     edit: &mut InlineFormulaEdit,
     palette: &Palette,
-    commit: &mut Option<(Vec<usize>, usize, String, bool)>,
+    commit: &mut Option<(
+        Vec<usize>,
+        Option<(usize, usize, usize)>,
+        usize,
+        String,
+        bool,
+    )>,
     cancel: &mut bool,
 ) {
     let screen = ui.ctx().content_rect();
@@ -313,6 +437,7 @@ fn render_inline_editor(
                     } else if enter || (edit.had_focus && resp.lost_focus()) {
                         *commit = Some((
                             edit.path.clone(),
+                            edit.cell,
                             edit.index,
                             edit.text.trim().to_string(),
                             edit.display,
@@ -358,41 +483,265 @@ fn default_table_cell(cols: usize, c: usize) -> TableCell {
     }
 }
 
-fn add_table_row(table: &mut Table) {
-    let cols = table.cols().max(1);
-    table
-        .rows
-        .push((0..cols).map(|c| default_table_cell(cols, c)).collect());
+fn apply_edited_block(block: &mut Block, old_text: &str, new_text: &str) {
+    if old_text == new_text {
+        return;
+    }
+    let has_hard = block.runs.iter().any(is_hard);
+    let mut new_runs: Vec<Inline> = Vec::new();
+    if !has_hard {
+        let spans = ui_spans(block);
+        let old = old_text;
+        let mut prefix = 0usize;
+        let min_len = old.len().min(new_text.len());
+        while prefix < min_len && old.as_bytes()[prefix] == new_text.as_bytes()[prefix] {
+            prefix += 1;
+        }
+        while prefix > 0 && (!old.is_char_boundary(prefix) || !new_text.is_char_boundary(prefix)) {
+            prefix -= 1;
+        }
+        let max_suffix = min_len.saturating_sub(prefix);
+        let mut suffix = 0usize;
+        while suffix < max_suffix
+            && old.as_bytes()[old.len() - 1 - suffix]
+                == new_text.as_bytes()[new_text.len() - 1 - suffix]
+        {
+            suffix += 1;
+        }
+        while suffix > 0
+            && (!old.is_char_boundary(old.len() - suffix)
+                || !new_text.is_char_boundary(new_text.len() - suffix))
+        {
+            suffix -= 1;
+        }
+        let old_end = old.len() - suffix;
+        let new_end = new_text.len() - suffix;
+        let delta = new_end as isize - old_end as isize;
+        let inserted_fmt = fmt_at(&spans, prefix);
+        let mut new_spans: Vec<(usize, usize, CharFmt)> = Vec::new();
+        for span in &spans {
+            let (a, b) = (span.start, span.end);
+            if b <= prefix {
+                new_spans.push((a, b, span.fmt.clone()));
+            } else if a >= old_end {
+                let na = (a as isize + delta).max(0) as usize;
+                let nb = (b as isize + delta).max(0) as usize;
+                new_spans.push((na, nb, span.fmt.clone()));
+            } else {
+                if a < prefix {
+                    new_spans.push((a, prefix, span.fmt.clone()));
+                }
+                if b > old_end {
+                    let na = (new_end as isize + (a as isize - old_end as isize)).max(0) as usize;
+                    let nb = (b as isize + delta).max(0) as usize;
+                    if nb > na {
+                        new_spans.push((na, nb, span.fmt.clone()));
+                    }
+                }
+            }
+        }
+        if new_end > prefix {
+            new_spans.push((prefix, new_end, inserted_fmt.clone()));
+        }
+        new_spans.sort_by_key(|(a, _, _)| *a);
+        let mut pos = 0usize;
+        for (a, b, f) in new_spans {
+            let a = floor_boundary(new_text, a.min(new_text.len()));
+            let b = floor_boundary(new_text, b.min(new_text.len()));
+            if a > pos {
+                new_runs.push(Inline::Text {
+                    text: new_text[pos..a].to_string(),
+                    fmt: CharFmt::default(),
+                });
+                pos = a;
+            }
+            if b > a && a >= pos {
+                new_runs.push(Inline::Text {
+                    text: new_text[a..b].to_string(),
+                    fmt: f,
+                });
+                pos = b;
+            }
+        }
+        if pos < new_text.len() {
+            new_runs.push(Inline::Text {
+                text: new_text[pos..].to_string(),
+                fmt: CharFmt::default(),
+            });
+        }
+    } else {
+        // Preserve hard objects (formulas, graphics, commands, notes, tables) that still
+        // appear in the edited text, filling the text around them.
+        let sentinel = crate::math_render::sentinel();
+        let mut rest = new_text;
+        for run in &block.runs {
+            if !is_hard(run) {
+                continue;
+            }
+            if matches!(run, Inline::Formula { .. } | Inline::Graphics(_)) {
+                if let Some(idx) = rest.find(sentinel) {
+                    if idx > 0 {
+                        new_runs.push(Inline::Text {
+                            text: rest[..idx].to_string(),
+                            fmt: CharFmt::default(),
+                        });
+                    }
+                    new_runs.push(run.clone());
+                    let mut after = &rest[idx + sentinel.len_utf8()..];
+                    while let Some(stripped) = after.strip_prefix('\u{00A0}') {
+                        after = stripped;
+                    }
+                    rest = after;
+                }
+                continue;
+            }
+            let disp = run.display_text();
+            if !disp.is_empty()
+                && let Some(idx) = rest.find(&disp)
+            {
+                if idx > 0 {
+                    new_runs.push(Inline::Text {
+                        text: rest[..idx].to_string(),
+                        fmt: CharFmt::default(),
+                    });
+                }
+                new_runs.push(run.clone());
+                rest = &rest[idx + disp.len()..];
+            }
+        }
+        if !rest.is_empty() {
+            new_runs.push(Inline::Text {
+                text: rest.to_string(),
+                fmt: CharFmt::default(),
+            });
+        }
+    }
+    block.runs = new_runs;
+    latexcraft_core::normalize_runs(&mut block.runs);
 }
 
-fn add_table_col(table: &mut Table) {
-    table
-        .columns
-        .push("<column alignment=\"center\" valignment=\"top\" width=\"0pt\">".to_string());
-    let cols = table.columns.len().max(1);
-    for row in &mut table.rows {
-        let c = row.len();
-        row.push(default_table_cell(cols, c));
+fn size_scale(size: &str) -> f32 {
+    match size {
+        "tiny" => 0.50,
+        "scriptsize" => 0.70,
+        "footnotesize" => 0.80,
+        "small" => 0.90,
+        "large" => 1.20,
+        "larger" => 1.44,
+        "largest" => 1.73,
+        "huge" => 2.07,
+        "giant" => 2.49,
+        _ => 1.0,
     }
 }
 
-fn remove_table_col(table: &mut Table) {
-    if table.columns.len() > 1 {
-        table.columns.pop();
-        for row in &mut table.rows {
-            if row.len() > 1 {
-                row.pop();
+fn layout_block_text(
+    ui: &Ui,
+    buf: &dyn egui::TextBuffer,
+    wrap_width: f32,
+    base_size: f32,
+    base_family: &FontFamily,
+    base_bold: bool,
+    base_italic: bool,
+    spans_for_ui: &[UiSpan],
+    palette_for_ui: &Palette,
+) -> std::sync::Arc<egui::Galley> {
+    let s = buf.as_str();
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    let base_format = TextFormat {
+        font_id: FontId::new(
+            base_size,
+            if base_bold {
+                FontFamily::Name(crate::math_render::BOLD.into())
+            } else {
+                base_family.clone()
+            },
+        ),
+        color: palette_for_ui.text,
+        italics: base_italic,
+        ..Default::default()
+    };
+    if spans_for_ui.is_empty() {
+        job.append(s, 0.0, base_format);
+    } else {
+        let mut pos = 0usize;
+        for span in spans_for_ui {
+            let a = floor_boundary(s, span.start);
+            let b = floor_boundary(s, span.end);
+            if a > pos {
+                job.append(&s[pos..a], 0.0, base_format.clone());
+                pos = a;
+            }
+            if b > a && a >= pos {
+                let mut tf = base_format.clone();
+                if span.formula {
+                    tf.color = Color32::TRANSPARENT;
+                    tf.line_height =
+                        Some((span.height_em * base_size * 1.02 + 4.0).max(base_size * 1.25));
+                } else if span.graphics {
+                    tf.color = Color32::TRANSPARENT;
+                    tf.line_height = Some((span.height_em * base_size + 8.0).max(base_size * 1.35));
+                } else {
+                    let f = &span.fmt;
+                    let mut family = tf.font_id.family.clone();
+                    if f.bold() {
+                        family = FontFamily::Name(crate::math_render::BOLD.into());
+                    }
+                    if f.italic() || f.emph {
+                        tf.italics = true;
+                    }
+                    if f.typewriter() {
+                        family = FontFamily::Monospace;
+                    } else if f.sans() {
+                        family = FontFamily::Proportional;
+                    }
+                    let size = base_size * size_scale(&f.size);
+                    if (size - base_size).abs() > 0.01 || family != tf.font_id.family || f.bold() {
+                        tf.font_id = FontId::new(size, family);
+                    }
+                    if f.underline() {
+                        tf.underline = Stroke::new(1.0, palette_for_ui.text);
+                    }
+                    if f.strikeout || f.xout {
+                        tf.strikethrough = Stroke::new(1.0, palette_for_ui.text);
+                    }
+                    if !f.color.is_empty() {
+                        tf.color = parse_color(&f.color).unwrap_or(palette_for_ui.text);
+                    }
+                }
+                job.append(&s[a..b], 0.0, tf);
+                pos = b;
+            }
+        }
+        if pos < s.len() {
+            let pos2 = ceil_boundary(s, pos);
+            if pos2 < s.len() {
+                job.append(&s[pos2..], 0.0, base_format);
             }
         }
     }
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 impl LatexApp {
     pub(crate) fn editor(&mut self, ui: &mut Ui, _actions: &mut Vec<Action>) {
         let mut inline_edit = self.inline_formula.take();
-        let mut inline_commit: Option<(Vec<usize>, usize, String, bool)> = None;
+        let mut inline_commit: Option<(
+            Vec<usize>,
+            Option<(usize, usize, usize)>,
+            usize,
+            String,
+            bool,
+        )> = None;
         let mut inline_cancel = false;
-        let mut start_inline: Option<(Vec<usize>, usize, String, bool)> = None;
+        let mut start_inline: Option<(
+            Vec<usize>,
+            Option<(usize, usize, usize)>,
+            usize,
+            String,
+            bool,
+        )> = None;
         let page_width = (820.0 * self.zoom / 100.0)
             .min(ui.available_width() - 24.0)
             .max(320.0);
@@ -529,10 +878,12 @@ impl LatexApp {
                                         }
                                     } else if resp.clicked() {
                                         self.selected = Some(path.clone());
+                                        self.selected_cell = None;
                                         self.dialog = None;
                                         self.selection_range = None;
                                         start_inline = Some((
                                             path.clone(),
+                                            None,
                                             run_index,
                                             crate::math_render::clean_source(&source),
                                             true,
@@ -546,7 +897,8 @@ impl LatexApp {
                                 continue;
                             }
 
-                            // A table block renders as a real editable grid.
+                            // A table block renders as a real editable grid. Cell blocks are
+                            // rich paragraphs, so formulas and other insets work inside cells.
                             if let Some(table_idx) = table_only(&block) {
                                 let Some(Inline::Tabular { table }) =
                                     block.runs.get(table_idx).cloned()
@@ -555,21 +907,30 @@ impl LatexApp {
                                 };
                                 let mut table = table;
                                 let cols = table.cols().max(1);
-                                for (ri, row) in table.rows.iter_mut().enumerate() {
+                                let mut table_changed = false;
+                                for row in table.rows.iter_mut() {
                                     while row.len() < cols {
                                         let c = row.len();
                                         row.push(default_table_cell(cols, c));
                                     }
-                                    let _ = ri;
+                                    for cell in row.iter_mut() {
+                                        if cell.blocks.is_empty() {
+                                            cell.blocks.push(Block::new("Plain Layout"));
+                                            table_changed = true;
+                                        }
+                                    }
                                 }
-                                let mut table_changed = false;
+                                let rows = table.rows.len();
                                 let mut table_focus = false;
-                                let mut add_row = false;
-                                let mut add_col = false;
+                                let mut focused_cell: Option<(usize, usize, usize)> = None;
+                                let mut insert_row_above = false;
+                                let mut insert_row_below = false;
+                                let mut insert_col_left = false;
+                                let mut insert_col_right = false;
                                 let mut rem_row = false;
                                 let mut rem_col = false;
                                 let mut delete_table = false;
-                                let rows = table.rows.len();
+                                let selected_here = self.selected_cell;
                                 let palette = self.palette.clone();
                                 ui.horizontal(|ui| {
                                     let sz = self.zoom / 100.0;
@@ -578,93 +939,287 @@ impl LatexApp {
                                     }
                                     ui.vertical(|ui| {
                                         let avail = (ui.available_width() - 16.0).max(160.0);
-                                        let cell_w =
-                                            ((avail / cols as f32) - 2.0).clamp(78.0, 260.0);
-                                        let mut changes: Vec<(usize, usize, String)> = Vec::new();
-                                        egui::Grid::new(
-                                            ui.make_persistent_id(("table_grid", &path)),
-                                        )
-                                        .num_columns(cols)
-                                        .spacing(egui::vec2(0.0, 0.0))
-                                        .show(ui, |ui| {
-                                            for r in 0..rows {
-                                                for c in 0..cols {
-                                                    let original = table.cell_text(r, c);
-                                                    let mut text = original.clone();
-                                                    let frame_resp = egui::Frame::new()
-                                                        .fill(palette.page)
-                                                        .stroke(Stroke::new(1.0, palette.border))
-                                                        .inner_margin(egui::Margin::same(4))
-                                                        .show(ui, |ui| {
-                                                            ui.add(
-                                                                egui::TextEdit::multiline(
-                                                                    &mut text,
-                                                                )
-                                                                .id(ui.make_persistent_id((
-                                                                    "cell_edit",
-                                                                    &path,
-                                                                    r,
-                                                                    c,
-                                                                )))
-                                                                .frame(egui::Frame::NONE)
-                                                                .margin(egui::Margin::ZERO)
-                                                                .desired_width(
-                                                                    (cell_w - 12.0).max(40.0),
-                                                                )
-                                                                .desired_rows(1)
-                                                                .font(FontId::proportional(
-                                                                    style.size * 0.95,
-                                                                ))
-                                                                .text_color(palette.text)
-                                                                .background_color(
-                                                                    Color32::TRANSPARENT,
-                                                                ),
-                                                            )
-                                                        });
-                                                    if frame_resp.inner.has_focus()
-                                                        || frame_resp.inner.clicked()
-                                                        || frame_resp.response.clicked()
-                                                    {
-                                                        table_focus = true;
+                                        let cell_w = ((avail / cols as f32) - 2.0).clamp(78.0, 300.0);
+                                        egui::Grid::new(ui.make_persistent_id(("table_grid", &path)))
+                                            .num_columns(cols)
+                                            .spacing(egui::vec2(0.0, 0.0))
+                                            .show(ui, |ui| {
+                                                for r in 0..rows {
+                                                    for c in 0..cols {
+                                                        let mut cell_blocks = table.rows[r][c].blocks.clone();
+                                                        if cell_blocks.is_empty() {
+                                                            cell_blocks.push(Block::new("Plain Layout"));
+                                                        }
+                                                        let mut cell_changed = false;
+                                                        let cell_selected = selected_here
+                                                            .is_some_and(|(sr, sc, _)| sr == r && sc == c);
+                                                        let frame_resp = egui::Frame::new()
+                                                            .fill(palette.page)
+                                                            .stroke(Stroke::new(
+                                                                if cell_selected { 1.6 } else { 1.0 },
+                                                                if cell_selected {
+                                                                    palette.accent
+                                                                } else {
+                                                                    palette.border
+                                                                },
+                                                            ))
+                                                            .inner_margin(egui::Margin::same(4))
+                                                            .show(ui, |ui| {
+                                                                ui.set_width((cell_w - 12.0).max(40.0));
+                                                                ui.vertical(|ui| {
+                                                                    for (bi, cell_block) in cell_blocks.iter_mut().enumerate() {
+                                                                        let spans = ui_spans(cell_block);
+                                                                        let old_text = ui_text(cell_block);
+                                                                        let mut text = old_text.clone();
+                                                                        let base_size = style.size * 0.95;
+                                                                        let base_family = FontFamily::Proportional;
+                                                                        let base_font = FontId::new(base_size, base_family.clone());
+                                                                        let spans_for_ui = spans.clone();
+                                                                        let palette_for_ui = palette.clone();
+                                                                        let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+                                                                            layout_block_text(
+                                                                                ui,
+                                                                                buf,
+                                                                                wrap_width,
+                                                                                base_size,
+                                                                                &base_family,
+                                                                                false,
+                                                                                false,
+                                                                                &spans_for_ui,
+                                                                                &palette_for_ui,
+                                                                            )
+                                                                        };
+                                                                        let edit_id = ui.make_persistent_id(("cell_edit", &path, r, c, bi));
+                                                                        let output = egui::TextEdit::multiline(&mut text)
+                                                                            .id(edit_id)
+                                                                            .frame(egui::Frame::NONE)
+                                                                            .margin(egui::Margin::ZERO)
+                                                                            .desired_width(f32::INFINITY)
+                                                                            .desired_rows(1)
+                                                                            .font(base_font.clone())
+                                                                            .text_color(palette.text)
+                                                                            .background_color(Color32::TRANSPARENT)
+                                                                            .layouter(&mut layouter)
+                                                                            .show(ui);
+                                                                        let resp = &output.response;
+                                                                        if resp.has_focus() || resp.clicked() {
+                                                                            table_focus = true;
+                                                                            focused_cell = Some((r, c, bi));
+                                                                        }
+                                                                        let objects = block_objects(cell_block);
+                                                                        let mut formula_rects: Vec<(usize, egui::Rect)> = Vec::new();
+                                                                        let mut graphic_rects: Vec<(usize, egui::Rect)> = Vec::new();
+                                                                        if !objects.is_empty() {
+                                                                            let hits = sentinel_hits(output.galley_pos, &output.galley);
+                                                                            let painter = ui.painter().with_clip_rect(ui.clip_rect());
+                                                                            for hit in hits {
+                                                                                let Some(object) = objects.get(hit.obj) else { continue; };
+                                                                                match object {
+                                                                                    BlockObject::Formula { run_index, source } => {
+                                                                                        let run_index = *run_index;
+                                                                                        let source = source.clone();
+                                                                                        let (x, baseline, width_px) = (hit.x, hit.baseline, hit.width_px);
+                                                                                        let editing_this = inline_edit.as_ref().is_some_and(|e| {
+                                                                                            e.path == path
+                                                                                                && e.cell == Some((r, c, bi))
+                                                                                                && e.index == run_index
+                                                                                        });
+                                                                                        let live_source = if editing_this {
+                                                                                            inline_edit.as_ref().map(|e| e.text.clone()).unwrap_or_default()
+                                                                                        } else {
+                                                                                            source.clone()
+                                                                                        };
+                                                                                        let layout_result = crate::math_render::layout_cached(&live_source);
+                                                                                        let placeholder_rect = egui::Rect::from_min_size(
+                                                                                            egui::pos2(x, baseline - base_size),
+                                                                                            egui::vec2(width_px.max(60.0), base_size * 1.45),
+                                                                                        );
+                                                                                        if editing_this {
+                                                                                            let anchor = match &layout_result {
+                                                                                                Ok(list) if !list.items.is_empty() => {
+                                                                                                    let base_scale = base_size * 1.02;
+                                                                                                    let scale = if list.width * base_scale > width_px && width_px > 1.0 {
+                                                                                                        width_px / list.width.max(0.01)
+                                                                                                    } else {
+                                                                                                        base_scale
+                                                                                                    };
+                                                                                                    let origin = egui::pos2(x, baseline - list.height * scale);
+                                                                                                    layout_result_size(list, scale)
+                                                                                                        .map(|sz| egui::Rect::from_min_size(origin, sz))
+                                                                                                        .unwrap_or(placeholder_rect)
+                                                                                                }
+                                                                                                _ => placeholder_rect,
+                                                                                            };
+                                                                                            formula_rects.push((run_index, anchor));
+                                                                                            if let Some(edit) = inline_edit.as_mut() {
+                                                                                                render_inline_editor(
+                                                                                                    ui,
+                                                                                                    anchor,
+                                                                                                    edit,
+                                                                                                    &palette,
+                                                                                                    &mut inline_commit,
+                                                                                                    &mut inline_cancel,
+                                                                                                );
+                                                                                            }
+                                                                                            continue;
+                                                                                        }
+                                                                                        match layout_result {
+                                                                                            Ok(list) if !list.items.is_empty() => {
+                                                                                                let base_scale = base_size * 1.02;
+                                                                                                let scale = if list.width * base_scale > width_px && width_px > 1.0 {
+                                                                                                    width_px / list.width.max(0.01)
+                                                                                                } else {
+                                                                                                    base_scale
+                                                                                                };
+                                                                                                let origin = egui::pos2(x, baseline - list.height * scale);
+                                                                                                crate::math_render::paint_at(
+                                                                                                    &painter,
+                                                                                                    origin,
+                                                                                                    &list,
+                                                                                                    palette.text,
+                                                                                                    scale,
+                                                                                                );
+                                                                                                if let Some(sz) = layout_result_size(&list, scale) {
+                                                                                                    formula_rects.push((run_index, egui::Rect::from_min_size(origin, sz)));
+                                                                                                }
+                                                                                            }
+                                                                                            Err(err) => {
+                                                                                                let size = (base_size * 0.85).max(8.0);
+                                                                                                painter.text(
+                                                                                                    egui::pos2(x, baseline - size),
+                                                                                                    Align2::LEFT_TOP,
+                                                                                                    format!("[{err}]"),
+                                                                                                    FontId::new(size, FontFamily::Monospace),
+                                                                                                    palette.bad,
+                                                                                                );
+                                                                                                formula_rects.push((run_index, placeholder_rect));
+                                                                                            }
+                                                                                            Ok(_) => {
+                                                                                                formula_rects.push((run_index, placeholder_rect));
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                    BlockObject::Graphic { run_index, g } => {
+                                                                                        let rect = graphic_hit_rect(&hit, g, base_size);
+                                                                                        let filename = g.filename().unwrap_or_default();
+                                                                                        let texture = self
+                                                                                            .image_textures
+                                                                                            .get(&filename)
+                                                                                            .and_then(|e| e.texture.as_ref())
+                                                                                            .map(|t| t.id());
+                                                                                        crate::graphics::paint_graphic(
+                                                                                            ui,
+                                                                                            &painter,
+                                                                                            rect,
+                                                                                            g,
+                                                                                            texture,
+                                                                                            &palette,
+                                                                                            false,
+                                                                                        );
+                                                                                        graphic_rects.push((*run_index, rect));
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                        if resp.clicked() {
+                                                                            if let Some(pointer) = ui.ctx().pointer_interact_pos() {
+                                                                                let mut handled = false;
+                                                                                if let Some((run_index, _)) = formula_rects
+                                                                                    .iter()
+                                                                                    .find(|(_, rect)| rect.expand(3.0).contains(pointer))
+                                                                                    && let Some((idx, source)) = cell_block.runs.iter().enumerate().find_map(|(i, run)| match run {
+                                                                                        Inline::Formula { source } if i == *run_index => Some((i, source.clone())),
+                                                                                        _ => None,
+                                                                                    })
+                                                                                {
+                                                                                    let editing_this = inline_edit.as_ref().is_some_and(|e| {
+                                                                                        e.path == path
+                                                                                            && e.cell == Some((r, c, bi))
+                                                                                            && e.index == *run_index
+                                                                                    });
+                                                                                    if !editing_this {
+                                                                                        start_inline = Some((
+                                                                                            path.clone(),
+                                                                                            Some((r, c, bi)),
+                                                                                            idx,
+                                                                                            crate::math_render::clean_source(&source),
+                                                                                            crate::math_render::is_display_source(&source),
+                                                                                        ));
+                                                                                        handled = true;
+                                                                                    }
+                                                                                }
+                                                                                if !handled
+                                                                                    && let Some((run_index, _)) = graphic_rects
+                                                                                        .iter()
+                                                                                        .find(|(_, rect)| rect.expand(2.0).contains(pointer))
+                                                                                {
+                                                                                    self.open_graphics_edit(
+                                                                                        path.clone(),
+                                                                                        Some((r, c, bi)),
+                                                                                        *run_index,
+                                                                                    );
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                        if resp.changed() {
+                                                                            apply_edited_block(cell_block, &old_text, &text);
+                                                                            cell_changed = true;
+                                                                        }
+                                                                        ui.add_space(1.0);
+                                                                    }
+                                                                });
+                                                            });
+                                                        if frame_resp.response.clicked() {
+                                                            table_focus = true;
+                                                        }
+                                                        if cell_changed {
+                                                            table.rows[r][c].blocks = cell_blocks;
+                                                            table_changed = true;
+                                                        }
                                                     }
-                                                    if text != original {
-                                                        changes.push((r, c, text));
-                                                    }
+                                                    ui.end_row();
                                                 }
-                                                ui.end_row();
-                                            }
-                                        });
-                                        for (r, c, text) in changes {
-                                            if table.set_cell_text(r, c, &text) {
-                                                table_changed = true;
-                                            }
-                                        }
+                                            });
                                         if is_selected || table_focus {
-                                            ui.horizontal(|ui| {
+                                            ui.horizontal_wrapped(|ui| {
                                                 if ui
-                                                    .small_button("+ Row")
-                                                    .on_hover_text("Append a row")
+                                                    .small_button("+ Row Below")
+                                                    .on_hover_text("Insert an empty row below the current cell")
                                                     .clicked()
                                                 {
-                                                    add_row = true;
+                                                    insert_row_below = true;
                                                 }
                                                 if ui
-                                                    .small_button("+ Column")
-                                                    .on_hover_text("Append a column")
+                                                    .small_button("+ Row Above")
+                                                    .on_hover_text("Insert an empty row above the current cell")
                                                     .clicked()
                                                 {
-                                                    add_col = true;
+                                                    insert_row_above = true;
+                                                }
+                                                if ui
+                                                    .small_button("+ Column Right")
+                                                    .on_hover_text("Insert an empty column right of the current cell")
+                                                    .clicked()
+                                                {
+                                                    insert_col_right = true;
+                                                }
+                                                if ui
+                                                    .small_button("+ Column Left")
+                                                    .on_hover_text("Insert an empty column left of the current cell")
+                                                    .clicked()
+                                                {
+                                                    insert_col_left = true;
                                                 }
                                                 if ui
                                                     .small_button("− Row")
-                                                    .on_hover_text("Remove the last row")
+                                                    .on_hover_text("Delete the current row")
                                                     .clicked()
                                                 {
                                                     rem_row = true;
                                                 }
                                                 if ui
                                                     .small_button("− Column")
-                                                    .on_hover_text("Remove the last column")
+                                                    .on_hover_text("Delete the current column")
                                                     .clicked()
                                                 {
                                                     rem_col = true;
@@ -684,11 +1239,15 @@ impl LatexApp {
                                         self.focus_prev = Some(path.clone());
                                     }
                                     self.selected = Some(path.clone());
+                                    if let Some(cell) = focused_cell {
+                                        self.selected_cell = Some(cell);
+                                    }
                                     self.dialog = None;
                                     self.selection_range = None;
                                 }
                                 if delete_table {
                                     self.push_undo();
+                                    self.selected_cell = None;
                                     if let Some(b) = self.block_mut(&path) {
                                         if table_idx < b.runs.len() {
                                             b.runs.remove(table_idx);
@@ -700,33 +1259,84 @@ impl LatexApp {
                                     self.status = "Table deleted".to_string();
                                     continue;
                                 }
-                                if add_row
-                                    || add_col
-                                    || (rem_row && table.rows.len() > 1)
+                                if insert_row_above
+                                    || insert_row_below
+                                    || insert_col_left
+                                    || insert_col_right
+                                    || rem_row
                                     || rem_col
                                 {
                                     if !(table_focus && self.focus_prev.as_ref() == Some(&path)) {
                                         self.push_undo();
                                     }
-                                    if add_row {
-                                        add_table_row(&mut table);
+                                    let target = focused_cell
+                                        .or(self.selected_cell)
+                                        .unwrap_or((rows.saturating_sub(1), cols.saturating_sub(1), 0));
+                                    let target_row = target.0.min(table.rows.len().saturating_sub(1));
+                                    let target_col = target.1.min(table.cols().saturating_sub(1));
+                                    let keep_selection = table_focus || self.selected_cell.is_some();
+                                    if insert_row_above {
+                                        let at = target_row.min(table.rows.len());
+                                        table.insert_row(at);
+                                        if keep_selection {
+                                            self.selected_cell = Some((
+                                                at,
+                                                target_col.min(table.cols().saturating_sub(1)),
+                                                0,
+                                            ));
+                                        }
                                     }
-                                    if add_col {
-                                        add_table_col(&mut table);
+                                    if insert_row_below {
+                                        let at = (target_row + 1).min(table.rows.len());
+                                        table.insert_row(at);
+                                        if keep_selection {
+                                            self.selected_cell = Some((
+                                                at,
+                                                target_col.min(table.cols().saturating_sub(1)),
+                                                0,
+                                            ));
+                                        }
                                     }
-                                    if rem_row && table.rows.len() > 1 {
-                                        table.rows.pop();
+                                    if insert_col_left {
+                                        let at = target_col.min(table.cols());
+                                        table.insert_col(at);
+                                        if keep_selection {
+                                            self.selected_cell = Some((
+                                                target_row.min(table.rows.len().saturating_sub(1)),
+                                                at,
+                                                0,
+                                            ));
+                                        }
                                     }
-                                    if rem_col {
-                                        remove_table_col(&mut table);
+                                    if insert_col_right {
+                                        let at = (target_col + 1).min(table.cols());
+                                        table.insert_col(at);
+                                        if keep_selection {
+                                            self.selected_cell = Some((
+                                                target_row.min(table.rows.len().saturating_sub(1)),
+                                                at,
+                                                0,
+                                            ));
+                                        }
                                     }
+                                    if rem_row && table.remove_row(target_row) {
+                                        if let Some(cell) = &mut self.selected_cell {
+                                            cell.0 = cell.0.min(table.rows.len().saturating_sub(1));
+                                            cell.2 = 0;
+                                        }
+                                    }
+                                    if rem_col && table.remove_col(target_col) {
+                                        if let Some(cell) = &mut self.selected_cell {
+                                            cell.1 = cell.1.min(table.cols().saturating_sub(1));
+                                            cell.2 = 0;
+                                        }
+                                    }
+                                    table.sync_tags();
                                     table_changed = true;
                                 }
                                 if table_changed {
                                     if let Some(b) = self.block_mut(&path) {
-                                        if let Some(Inline::Tabular { table: slot }) =
-                                            b.runs.get_mut(table_idx)
-                                        {
+                                        if let Some(Inline::Tabular { table: slot }) = b.runs.get_mut(table_idx) {
                                             *slot = table;
                                         }
                                         let t = ui_text(b);
@@ -785,101 +1395,17 @@ impl LatexApp {
                                 let palette_for_ui = palette.clone();
                                 let mut layouter =
                                     |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
-                                        let s = buf.as_str();
-                                        let mut job = LayoutJob::default();
-                                        job.wrap.max_width = wrap_width;
-                                        let base_format = TextFormat {
-                                            font_id: FontId::new(
-                                                base_size,
-                                                if base_bold {
-                                                    FontFamily::Name(
-                                                        crate::math_render::BOLD.into(),
-                                                    )
-                                                } else {
-                                                    base_family.clone()
-                                                },
-                                            ),
-                                            color: palette_for_ui.text,
-                                            italics: base_italic,
-                                            ..Default::default()
-                                        };
-                                        if spans_for_ui.is_empty() {
-                                            job.append(s, 0.0, base_format);
-                                        } else {
-                                            let mut pos = 0usize;
-                                            for span in &spans_for_ui {
-                                                let a = floor_boundary(s, span.start);
-                                                let b = floor_boundary(s, span.end);
-                                                if a > pos {
-                                                    job.append(
-                                                        &s[pos..a],
-                                                        0.0,
-                                                        base_format.clone(),
-                                                    );
-                                                    pos = a;
-                                                }
-                                                if b > a && a >= pos {
-                                                    let mut tf = base_format.clone();
-                                                    if span.formula {
-                                                        tf.color = Color32::TRANSPARENT;
-                                                        tf.line_height = Some(
-                                                            (span.height_em * base_size * 1.02
-                                                                + 4.0)
-                                                                .max(base_size * 1.25),
-                                                        );
-                                                    } else {
-                                                        let f = &span.fmt;
-                                                        if f.bold() {
-                                                            tf.font_id = FontId::new(
-                                                                base_size,
-                                                                FontFamily::Name(
-                                                                    crate::math_render::BOLD.into(),
-                                                                ),
-                                                            );
-                                                        }
-                                                        if f.italic() || f.emph {
-                                                            tf.italics = true;
-                                                        }
-                                                        if f.typewriter() {
-                                                            tf.font_id = FontId::new(
-                                                                base_size,
-                                                                FontFamily::Monospace,
-                                                            );
-                                                        } else if f.sans() {
-                                                            tf.font_id = FontId::new(
-                                                                base_size,
-                                                                FontFamily::Proportional,
-                                                            );
-                                                        }
-                                                        if f.underline() {
-                                                            tf.underline = Stroke::new(
-                                                                1.0,
-                                                                palette_for_ui.text,
-                                                            );
-                                                        }
-                                                        if f.strikeout || f.xout {
-                                                            tf.strikethrough = Stroke::new(
-                                                                1.0,
-                                                                palette_for_ui.text,
-                                                            );
-                                                        }
-                                                        if !f.color.is_empty() {
-                                                            tf.color = parse_color(&f.color)
-                                                                .unwrap_or(palette_for_ui.text);
-                                                        }
-                                                    }
-                                                    job.append(&s[a..b], 0.0, tf);
-                                                    pos = b;
-                                                }
-                                            }
-                                            if pos < s.len() {
-                                                let pos2 = ceil_boundary(s, pos);
-                                                if pos2 < s.len() {
-                                                    job.append(&s[pos2..], 0.0, base_format);
-                                                }
-                                            }
-                                        }
-                                        ui.fonts_mut(|f| f.layout_job(job))
+                                        layout_block_text(
+                                            ui,
+                                            buf,
+                                            wrap_width,
+                                            base_size,
+                                            &base_family,
+                                            base_bold,
+                                            base_italic,
+                                            &spans_for_ui,
+                                            &palette_for_ui,
+                                        )
                                     };
                                 let align = if style.center {
                                     Align2::CENTER_TOP
@@ -910,144 +1436,155 @@ impl LatexApp {
                                     .show(ui);
                                 let resp = &output.response;
 
-                                // Paint inline equations over their transparent placeholders and
-                                // remember their rectangles for double-click editing.
-                                let formulas: Vec<(usize, String)> = block
-                                    .runs
-                                    .iter()
-                                    .enumerate()
-                                    .filter_map(|(i, r)| match r {
-                                        Inline::Formula { source } => Some((i, source.clone())),
-                                        _ => None,
-                                    })
-                                    .collect();
+                                // Paint equations and graphics over their transparent
+                                // placeholders; remember rectangles for editing.
+                                let objects = block_objects(&block);
                                 let mut formula_rects: Vec<(usize, egui::Rect)> = Vec::new();
-                                if !formulas.is_empty() {
-                                    let mut hits: Vec<(f32, f32, f32, usize)> = Vec::new();
-                                    let sentinel = crate::math_render::sentinel();
-                                    for row in &output.galley.rows {
-                                        let mut fi = 0usize;
-                                        let mut gi = 0usize;
-                                        while gi < row.glyphs.len() {
-                                            let g = &row.glyphs[gi];
-                                            if g.chr == sentinel {
-                                                let x = output.galley_pos.x + row.pos.x + g.pos.x;
-                                                let baseline =
-                                                    output.galley_pos.y + row.pos.y + g.pos.y;
-                                                let mut width_px = g.advance_width;
-                                                let mut k = gi + 1;
-                                                while k < row.glyphs.len()
-                                                    && row.glyphs[k].chr == '\u{00A0}'
-                                                {
-                                                    width_px += row.glyphs[k].advance_width;
-                                                    k += 1;
-                                                }
-                                                hits.push((x, baseline, width_px, fi));
-                                                fi += 1;
-                                                gi = k;
-                                                continue;
-                                            }
-                                            gi += 1;
-                                        }
-                                    }
+                                let mut graphic_rects: Vec<(usize, egui::Rect)> = Vec::new();
+                                if !objects.is_empty() {
+                                    let hits = sentinel_hits(output.galley_pos, &output.galley);
                                     let painter = ui.painter().with_clip_rect(
                                         ui.clip_rect().intersect(output.text_clip_rect),
                                     );
                                     let ink = palette.text;
-                                    for (x, baseline, width_px, fi) in hits {
-                                        let Some((run_index, source)) = formulas.get(fi).cloned()
-                                        else {
+                                    for hit in hits {
+                                        let Some(object) = objects.get(hit.obj) else {
                                             continue;
                                         };
-                                        let editing_this = inline_edit.as_ref().is_some_and(|e| {
-                                            e.path == path && e.index == run_index
-                                        });
-                                        let live_source = if editing_this {
-                                            inline_edit
-                                                .as_ref()
-                                                .map(|e| e.text.clone())
-                                                .unwrap_or_default()
-                                        } else {
-                                            source.clone()
-                                        };
-                                        let layout_result =
-                                            crate::math_render::layout_cached(&live_source);
-                                        let placeholder_rect = egui::Rect::from_min_size(
-                                            egui::pos2(x, baseline - style.size),
-                                            egui::vec2(width_px.max(70.0), style.size * 1.45),
-                                        );
-                                        if editing_this {
-                                            let anchor = match &layout_result {
-                                                Ok(list) if !list.items.is_empty() => {
-                                                    let base_scale = style.size * 1.02;
-                                                    let scale = if list.width * base_scale
-                                                        > width_px
-                                                        && width_px > 1.0
-                                                    {
-                                                        width_px / list.width.max(0.01)
-                                                    } else {
-                                                        base_scale
-                                                    };
-                                                    let origin = egui::pos2(
-                                                        x,
-                                                        baseline - list.height * scale,
-                                                    );
-                                                    layout_result_size(list, scale)
-                                                        .map(|sz| {
-                                                            egui::Rect::from_min_size(origin, sz)
-                                                        })
-                                                        .unwrap_or(placeholder_rect)
-                                                }
-                                                _ => placeholder_rect,
-                                            };
-                                            formula_rects.push((run_index, anchor));
-                                            if let Some(edit) = inline_edit.as_mut() {
-                                                render_inline_editor(
-                                                    ui,
-                                                    anchor,
-                                                    edit,
-                                                    &self.palette,
-                                                    &mut inline_commit,
-                                                    &mut inline_cancel,
-                                                );
-                                            }
-                                            continue;
-                                        }
-                                        match layout_result {
-                                            Ok(list) if !list.items.is_empty() => {
-                                                let base_scale = style.size * 1.02;
-                                                let scale = if list.width * base_scale > width_px
-                                                    && width_px > 1.0
-                                                {
-                                                    width_px / list.width.max(0.01)
+                                        match object {
+                                            BlockObject::Formula { run_index, source } => {
+                                                let run_index = *run_index;
+                                                let source = source.clone();
+                                                let (x, baseline, width_px) =
+                                                    (hit.x, hit.baseline, hit.width_px);
+                                                let editing_this =
+                                                    inline_edit.as_ref().is_some_and(|e| {
+                                                        e.path == path && e.index == run_index
+                                                    });
+                                                let live_source = if editing_this {
+                                                    inline_edit
+                                                        .as_ref()
+                                                        .map(|e| e.text.clone())
+                                                        .unwrap_or_default()
                                                 } else {
-                                                    base_scale
+                                                    source.clone()
                                                 };
-                                                let origin =
-                                                    egui::pos2(x, baseline - list.height * scale);
-                                                crate::math_render::paint_at(
-                                                    &painter, origin, &list, ink, scale,
+                                                let layout_result =
+                                                    crate::math_render::layout_cached(&live_source);
+                                                let placeholder_rect = egui::Rect::from_min_size(
+                                                    egui::pos2(x, baseline - style.size),
+                                                    egui::vec2(
+                                                        width_px.max(70.0),
+                                                        style.size * 1.45,
+                                                    ),
                                                 );
-                                                if let Some(sz) = layout_result_size(&list, scale) {
-                                                    formula_rects.push((
-                                                        run_index,
-                                                        egui::Rect::from_min_size(origin, sz),
-                                                    ));
+                                                if editing_this {
+                                                    let anchor = match &layout_result {
+                                                        Ok(list) if !list.items.is_empty() => {
+                                                            let base_scale = style.size * 1.02;
+                                                            let scale = if list.width * base_scale
+                                                                > width_px
+                                                                && width_px > 1.0
+                                                            {
+                                                                width_px / list.width.max(0.01)
+                                                            } else {
+                                                                base_scale
+                                                            };
+                                                            let origin = egui::pos2(
+                                                                x,
+                                                                baseline - list.height * scale,
+                                                            );
+                                                            layout_result_size(list, scale)
+                                                                .map(|sz| {
+                                                                    egui::Rect::from_min_size(
+                                                                        origin, sz,
+                                                                    )
+                                                                })
+                                                                .unwrap_or(placeholder_rect)
+                                                        }
+                                                        _ => placeholder_rect,
+                                                    };
+                                                    formula_rects.push((run_index, anchor));
+                                                    if let Some(edit) = inline_edit.as_mut() {
+                                                        render_inline_editor(
+                                                            ui,
+                                                            anchor,
+                                                            edit,
+                                                            &self.palette,
+                                                            &mut inline_commit,
+                                                            &mut inline_cancel,
+                                                        );
+                                                    }
+                                                    continue;
+                                                }
+                                                match layout_result {
+                                                    Ok(list) if !list.items.is_empty() => {
+                                                        let base_scale = style.size * 1.02;
+                                                        let scale = if list.width * base_scale
+                                                            > width_px
+                                                            && width_px > 1.0
+                                                        {
+                                                            width_px / list.width.max(0.01)
+                                                        } else {
+                                                            base_scale
+                                                        };
+                                                        let origin = egui::pos2(
+                                                            x,
+                                                            baseline - list.height * scale,
+                                                        );
+                                                        crate::math_render::paint_at(
+                                                            &painter, origin, &list, ink, scale,
+                                                        );
+                                                        if let Some(sz) =
+                                                            layout_result_size(&list, scale)
+                                                        {
+                                                            formula_rects.push((
+                                                                run_index,
+                                                                egui::Rect::from_min_size(
+                                                                    origin, sz,
+                                                                ),
+                                                            ));
+                                                        }
+                                                    }
+                                                    Err(err) => {
+                                                        let size = (style.size * 0.85).max(8.0);
+                                                        painter.text(
+                                                            egui::pos2(x, baseline - size),
+                                                            Align2::LEFT_TOP,
+                                                            format!("[{err}]"),
+                                                            FontId::new(
+                                                                size,
+                                                                FontFamily::Monospace,
+                                                            ),
+                                                            palette.bad,
+                                                        );
+                                                        formula_rects
+                                                            .push((run_index, placeholder_rect));
+                                                    }
+                                                    Ok(_) => {
+                                                        formula_rects
+                                                            .push((run_index, placeholder_rect));
+                                                    }
                                                 }
                                             }
-                                            Err(err) => {
-                                                let size = (style.size * 0.85).max(8.0);
-                                                painter.text(
-                                                    egui::pos2(x, baseline - size),
-                                                    Align2::LEFT_TOP,
-                                                    format!("[{err}]"),
-                                                    FontId::new(size, FontFamily::Monospace),
-                                                    palette.bad,
+                                            BlockObject::Graphic { run_index, g } => {
+                                                let rect = graphic_hit_rect(&hit, g, base_size);
+                                                let filename = g.filename().unwrap_or_default();
+                                                let texture = self
+                                                    .image_textures
+                                                    .get(&filename)
+                                                    .and_then(|e| e.texture.as_ref())
+                                                    .map(|t| t.id());
+                                                crate::graphics::paint_graphic(
+                                                    ui,
+                                                    &painter,
+                                                    rect,
+                                                    g,
+                                                    texture,
+                                                    &palette,
+                                                    false,
                                                 );
-                                                formula_rects.push((run_index, placeholder_rect));
-                                            }
-                                            Ok(_) => {
-                                                formula_rects.push((run_index, placeholder_rect));
+                                                graphic_rects.push((*run_index, rect));
                                             }
                                         }
                                     }
@@ -1060,6 +1597,7 @@ impl LatexApp {
                                     if self.selected.as_ref() != Some(&path) {
                                         self.selected = Some(path.clone());
                                     }
+                                    self.selected_cell = None;
                                     if let Some(range) = output.cursor_range {
                                         let a = char_to_byte(&text, range.primary.index.0);
                                         let b = char_to_byte(&text, range.secondary.index.0);
@@ -1070,34 +1608,51 @@ impl LatexApp {
                                 }
                                 if resp.clicked() {
                                     self.selected = Some(path.clone());
+                                    self.selected_cell = None;
                                     self.dialog = None;
-                                    if let Some(pointer) = ui.ctx().pointer_interact_pos()
-                                        && let Some((run_index, _)) = formula_rects
+                                    if let Some(pointer) = ui.ctx().pointer_interact_pos() {
+                                        let mut handled = false;
+                                        if let Some((run_index, _)) = formula_rects
                                             .iter()
                                             .find(|(_, r)| r.expand(3.0).contains(pointer))
-                                    {
-                                        let editing_this = inline_edit.as_ref().is_some_and(|e| {
-                                            e.path == path && e.index == *run_index
-                                        });
-                                        if !editing_this
-                                            && let Some((idx, source)) =
-                                                block.runs.iter().enumerate().find_map(|(i, r)| {
-                                                    match r {
-                                                        Inline::Formula { source }
-                                                            if i == *run_index =>
-                                                        {
-                                                            Some((i, source.clone()))
-                                                        }
-                                                        _ => None,
-                                                    }
-                                                })
                                         {
-                                            start_inline = Some((
+                                            let editing_this =
+                                                inline_edit.as_ref().is_some_and(|e| {
+                                                    e.path == path && e.index == *run_index
+                                                });
+                                            if !editing_this
+                                                && let Some((idx, source)) =
+                                                    block.runs.iter().enumerate().find_map(
+                                                        |(i, r)| match r {
+                                                            Inline::Formula { source }
+                                                                if i == *run_index =>
+                                                            {
+                                                                Some((i, source.clone()))
+                                                            }
+                                                            _ => None,
+                                                        },
+                                                    )
+                                            {
+                                                start_inline = Some((
+                                                    path.clone(),
+                                                    None,
+                                                    idx,
+                                                    crate::math_render::clean_source(&source),
+                                                    crate::math_render::is_display_source(&source),
+                                                ));
+                                                handled = true;
+                                            }
+                                        }
+                                        if !handled
+                                            && let Some((run_index, _)) = graphic_rects
+                                                .iter()
+                                                .find(|(_, r)| r.expand(2.0).contains(pointer))
+                                        {
+                                            self.open_graphics_edit(
                                                 path.clone(),
-                                                idx,
-                                                crate::math_render::clean_source(&source),
-                                                crate::math_render::is_display_source(&source),
-                                            ));
+                                                None,
+                                                *run_index,
+                                            );
                                         }
                                     }
                                 }
@@ -1130,7 +1685,7 @@ impl LatexApp {
                 });
             });
 
-        if let Some((path, index, text, display)) = inline_commit {
+        if let Some((path, cell, index, text, display)) = inline_commit {
             let inner = crate::math_render::clean_source(&text);
             if !inner.is_empty() {
                 let source = if display {
@@ -1139,11 +1694,13 @@ impl LatexApp {
                     format!("${inner}$")
                 };
                 self.push_undo();
-                if let Some(b) = self.block_mut(&path) {
+                if let Some(b) = self.formula_block_mut(&path, cell) {
                     if let Some(Inline::Formula { source: slot }) = b.runs.get_mut(index) {
                         *slot = source;
                     }
-                    let t = ui_text(b);
+                }
+                if let Some(top) = self.block(&path).cloned() {
+                    let t = ui_text(&top);
                     self.edit_buf.insert(path.clone(), t);
                 }
                 self.dirty = true;
@@ -1152,11 +1709,13 @@ impl LatexApp {
                 && edit.original.trim() == "$ $"
             {
                 self.push_undo();
-                if let Some(b) = self.block_mut(&path) {
+                if let Some(b) = self.formula_block_mut(&path, cell) {
                     if index < b.runs.len() {
                         b.runs.remove(index);
                     }
-                    let t = ui_text(b);
+                }
+                if let Some(top) = self.block(&path).cloned() {
+                    let t = ui_text(&top);
                     self.edit_buf.insert(path.clone(), t);
                 }
                 self.dirty = true;
@@ -1165,10 +1724,10 @@ impl LatexApp {
         } else if inline_cancel {
             inline_edit = None;
         }
-        if let Some((path, index, text, display)) = start_inline {
+        if let Some((path, cell, index, text, display)) = start_inline {
             if inline_edit.is_none() {
                 let original = self
-                    .block(&path)
+                    .formula_block(&path, cell)
                     .and_then(|b| match b.runs.get(index) {
                         Some(Inline::Formula { source }) => Some(source.clone()),
                         _ => None,
@@ -1176,6 +1735,7 @@ impl LatexApp {
                     .unwrap_or_default();
                 inline_edit = Some(InlineFormulaEdit {
                     path,
+                    cell,
                     index,
                     text,
                     original,
@@ -1262,6 +1822,49 @@ impl LatexApp {
     }
 
     pub(crate) fn start_inline_formula(&mut self, display: bool) {
+        // A focused table cell receives its own inline formula.
+        if let Some(cell) = self.selected_cell {
+            let path = self.selected.clone().unwrap_or_else(|| vec![0]);
+            let is_table = self
+                .block(&path)
+                .is_some_and(|b| b.runs.iter().any(|r| matches!(r, Inline::Tabular { .. })));
+            if is_table {
+                let source = if display {
+                    "\\[\n\n\\]".to_string()
+                } else {
+                    "$ $".to_string()
+                };
+                self.push_undo();
+                let Some(b) = self.formula_block_mut(&path, Some(cell)) else {
+                    return;
+                };
+                let index = b.runs.len();
+                b.runs.push(Inline::Formula {
+                    source: source.clone(),
+                });
+                if let Some(top) = self.block(&path).cloned() {
+                    let t = ui_text(&top);
+                    self.edit_buf.insert(path.clone(), t);
+                }
+                self.dirty = true;
+                self.inline_formula = Some(InlineFormulaEdit {
+                    path,
+                    cell: Some(cell),
+                    index,
+                    text: String::new(),
+                    original: source,
+                    display,
+                    focus_requested: true,
+                    had_focus: false,
+                });
+                self.status = if display {
+                    "Type a displayed formula".to_string()
+                } else {
+                    "Type an inline formula in the table cell".to_string()
+                };
+                return;
+            }
+        }
         if display {
             let pos = self
                 .selected
@@ -1279,6 +1882,7 @@ impl LatexApp {
             self.rebuild_cache();
             self.inline_formula = Some(InlineFormulaEdit {
                 path: new_path,
+                cell: None,
                 index: 0,
                 text: String::new(),
                 original: "\\[\n\n\\]".to_string(),
@@ -1377,6 +1981,7 @@ impl LatexApp {
         self.selected = Some(path.clone());
         self.inline_formula = Some(InlineFormulaEdit {
             path,
+            cell: None,
             index: inserted_index,
             text: String::new(),
             original: "$ $".to_string(),
@@ -1391,147 +1996,98 @@ impl LatexApp {
         if old_text == new_text {
             return;
         }
-        let Some(block) = self.block(path).cloned() else {
-            return;
-        };
-        let has_hard = block.runs.iter().any(is_hard);
-        let mut new_runs: Vec<Inline> = Vec::new();
-        if !has_hard {
-            let spans = ui_spans(&block);
-            let old = old_text;
-            let mut prefix = 0usize;
-            let min_len = old.len().min(new_text.len());
-            while prefix < min_len && old.as_bytes()[prefix] == new_text.as_bytes()[prefix] {
-                prefix += 1;
-            }
-            while prefix > 0
-                && (!old.is_char_boundary(prefix) || !new_text.is_char_boundary(prefix))
-            {
-                prefix -= 1;
-            }
-            let max_suffix = min_len.saturating_sub(prefix);
-            let mut suffix = 0usize;
-            while suffix < max_suffix
-                && old.as_bytes()[old.len() - 1 - suffix]
-                    == new_text.as_bytes()[new_text.len() - 1 - suffix]
-            {
-                suffix += 1;
-            }
-            while suffix > 0
-                && (!old.is_char_boundary(old.len() - suffix)
-                    || !new_text.is_char_boundary(new_text.len() - suffix))
-            {
-                suffix -= 1;
-            }
-            let old_end = old.len() - suffix;
-            let new_end = new_text.len() - suffix;
-            let delta = new_end as isize - old_end as isize;
-            let inserted_fmt = fmt_at(&spans, prefix);
-            let mut new_spans: Vec<(usize, usize, CharFmt)> = Vec::new();
-            for span in &spans {
-                let (a, b) = (span.start, span.end);
-                if b <= prefix {
-                    new_spans.push((a, b, span.fmt.clone()));
-                } else if a >= old_end {
-                    let na = (a as isize + delta).max(0) as usize;
-                    let nb = (b as isize + delta).max(0) as usize;
-                    new_spans.push((na, nb, span.fmt.clone()));
-                } else {
-                    if a < prefix {
-                        new_spans.push((a, prefix, span.fmt.clone()));
-                    }
-                    if b > old_end {
-                        let na =
-                            (new_end as isize + (a as isize - old_end as isize)).max(0) as usize;
-                        let nb = (b as isize + delta).max(0) as usize;
-                        if nb > na {
-                            new_spans.push((na, nb, span.fmt.clone()));
-                        }
-                    }
-                }
-            }
-            if new_end > prefix {
-                new_spans.push((prefix, new_end, inserted_fmt.clone()));
-            }
-            new_spans.sort_by_key(|(a, _, _)| *a);
-            let mut pos = 0usize;
-            for (a, b, f) in new_spans {
-                let a = floor_boundary(new_text, a.min(new_text.len()));
-                let b = floor_boundary(new_text, b.min(new_text.len()));
-                if a > pos {
-                    new_runs.push(Inline::Text {
-                        text: new_text[pos..a].to_string(),
-                        fmt: CharFmt::default(),
-                    });
-                    pos = a;
-                }
-                if b > a && a >= pos {
-                    new_runs.push(Inline::Text {
-                        text: new_text[a..b].to_string(),
-                        fmt: f,
-                    });
-                    pos = b;
-                }
-            }
-            if pos < new_text.len() {
-                new_runs.push(Inline::Text {
-                    text: new_text[pos..].to_string(),
-                    fmt: CharFmt::default(),
-                });
-            }
-        } else {
-            // Preserve hard objects (formulas, graphics, commands, notes, tables) that still
-            // appear in the edited text, filling the text around them.
-            let sentinel = crate::math_render::sentinel();
-            let mut rest = new_text;
-            for run in &block.runs {
-                if !is_hard(run) {
-                    continue;
-                }
-                if let Inline::Formula { .. } = run {
-                    if let Some(idx) = rest.find(sentinel) {
-                        if idx > 0 {
-                            new_runs.push(Inline::Text {
-                                text: rest[..idx].to_string(),
-                                fmt: CharFmt::default(),
-                            });
-                        }
-                        new_runs.push(run.clone());
-                        let mut after = &rest[idx + sentinel.len_utf8()..];
-                        while let Some(stripped) = after.strip_prefix('\u{00A0}') {
-                            after = stripped;
-                        }
-                        rest = after;
-                    }
-                    continue;
-                }
-                let disp = run.display_text();
-                if !disp.is_empty()
-                    && let Some(idx) = rest.find(&disp)
-                {
-                    if idx > 0 {
-                        new_runs.push(Inline::Text {
-                            text: rest[..idx].to_string(),
-                            fmt: CharFmt::default(),
-                        });
-                    }
-                    new_runs.push(run.clone());
-                    rest = &rest[idx + disp.len()..];
-                }
-            }
-            if !rest.is_empty() {
-                new_runs.push(Inline::Text {
-                    text: rest.to_string(),
-                    fmt: CharFmt::default(),
-                });
-            }
-        }
         if let Some(b) = self.block_mut(path) {
-            b.runs = new_runs;
-            latexcraft_core::normalize_runs(&mut b.runs);
+            apply_edited_block(b, old_text, new_text);
         }
         self.edit_buf.insert(path.to_vec(), new_text.to_string());
         self.dirty = true;
+    }
+
+    /// Character format at the start of the current selection (for the Text Properties dialog).
+    pub(crate) fn current_char_fmt(&self) -> CharFmt {
+        let Some(path) = self.selected.as_deref() else {
+            return CharFmt::default();
+        };
+        let Some(block) = self.block(path) else {
+            return CharFmt::default();
+        };
+        let flat = ui_text(block);
+        let (start, _) = selection_bounds(self.selection_range, &flat);
+        let spans = ui_spans(block);
+        if let Some(span) = spans
+            .iter()
+            .find(|span| start >= span.start && start < span.end && !span.formula && !span.graphics)
+        {
+            span.fmt.clone()
+        } else {
+            spans
+                .iter()
+                .find(|span| !span.formula && !span.graphics)
+                .map(|span| span.fmt.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    /// Apply a complete character format to the selection, word at caret, or paragraph.
+    pub(crate) fn apply_char_fmt(&mut self, target: &CharFmt) {
+        let Some(path) = self.selected.clone() else {
+            self.status = "Select a paragraph first".to_string();
+            return;
+        };
+        let Some(block) = self.block(&path).cloned() else {
+            return;
+        };
+        let flat = ui_text(&block);
+        let (start, end) = selection_bounds(self.selection_range, &flat);
+        self.push_undo();
+        let mut new_runs = Vec::new();
+        let mut pos = 0usize;
+        for run in &block.runs {
+            let disp_len = ui_run_len(run);
+            if let Inline::Text { text, .. } = run.clone() {
+                let run_start = pos;
+                let run_end = pos + disp_len;
+                pos = run_end;
+                if run_end <= start || run_start >= end {
+                    new_runs.push(Inline::Text {
+                        text,
+                        fmt: run.fmt().cloned().unwrap_or_default(),
+                    });
+                    continue;
+                }
+                let local_start = floor_boundary(&text, start.saturating_sub(run_start));
+                let local_end = floor_boundary(&text, end.saturating_sub(run_start));
+                if local_start > 0 {
+                    new_runs.push(Inline::Text {
+                        text: text[..local_start].to_string(),
+                        fmt: run.fmt().cloned().unwrap_or_default(),
+                    });
+                }
+                if local_end > local_start {
+                    new_runs.push(Inline::Text {
+                        text: text[local_start..local_end].to_string(),
+                        fmt: target.clone(),
+                    });
+                }
+                if local_end < text.len() {
+                    new_runs.push(Inline::Text {
+                        text: text[local_end..].to_string(),
+                        fmt: run.fmt().cloned().unwrap_or_default(),
+                    });
+                }
+            } else {
+                pos += disp_len;
+                new_runs.push(run.clone());
+            }
+        }
+        if let Some(b) = self.block_mut(&path) {
+            b.runs = new_runs;
+            latexcraft_core::normalize_runs(&mut b.runs);
+            let t = ui_text(b);
+            self.edit_buf.insert(path, t);
+        }
+        self.dirty = true;
+        self.status = "Text properties updated".to_string();
     }
 
     pub(crate) fn toggle_format(&mut self, kind: FmtToggle) {
@@ -1543,36 +2099,7 @@ impl LatexApp {
             return;
         };
         let flat = ui_text(&block);
-        let total = flat.len();
-        let (mut start, mut end) = self.selection_range.unwrap_or((0, total));
-        if start == end {
-            // With no selection, format the word under the caret; if there is no word, the
-            // whole paragraph (as before).
-            let caret = start.min(total);
-            let before = flat[..caret]
-                .char_indices()
-                .rev()
-                .find(|(_, c)| !c.is_alphanumeric() && *c != '\'')
-                .map(|(i, c)| i + c.len_utf8())
-                .unwrap_or(0);
-            let after = flat[caret..]
-                .char_indices()
-                .find(|(_, c)| !c.is_alphanumeric() && *c != '\'')
-                .map(|(i, _)| caret + i)
-                .unwrap_or(total);
-            if after > before {
-                start = before;
-                end = after;
-            } else {
-                start = 0;
-                end = total;
-            }
-        }
-        start = start.min(total);
-        end = end.min(total);
-        if start > end {
-            std::mem::swap(&mut start, &mut end);
-        }
+        let (start, end) = selection_bounds(self.selection_range, &flat);
         self.push_undo();
         let mut new_runs = Vec::new();
         let mut pos = 0usize;

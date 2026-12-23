@@ -16,12 +16,14 @@ use latexcraft_ui::{LatexApp, OpenedFile, Platform, SaveFormat};
 
 struct NativePlatform {
     opened: VecDeque<OpenedFile>,
+    images: VecDeque<OpenedFile>,
 }
 
 impl NativePlatform {
     fn new() -> Self {
         Self {
             opened: VecDeque::new(),
+            images: VecDeque::new(),
         }
     }
 }
@@ -52,6 +54,37 @@ impl Platform for NativePlatform {
 
     fn poll_open(&mut self) -> Option<OpenedFile> {
         self.opened.pop_front()
+    }
+
+    fn request_image(&mut self, _ctx: &eframe::egui::Context) {
+        let picked = rfd::FileDialog::new()
+            .add_filter(
+                "Images",
+                &[
+                    "png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "pdf", "eps", "ps",
+                ],
+            )
+            .add_filter("All files", &["*"])
+            .pick_file();
+        if let Some(path) = picked {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("image")
+                .to_string();
+            match std::fs::read(&path) {
+                Ok(bytes) => self.images.push_back(OpenedFile {
+                    name,
+                    bytes,
+                    path: Some(path),
+                }),
+                Err(e) => log::error!("image {}: {e}", path.display()),
+            }
+        }
+    }
+
+    fn poll_image(&mut self) -> Option<OpenedFile> {
+        self.images.pop_front()
     }
 
     fn save_as(
