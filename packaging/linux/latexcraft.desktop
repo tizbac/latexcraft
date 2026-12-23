@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=LaTeXCraft
+GenericName=Document Processor
+Comment=LyX-style document processor with LaTeX import/export and PDF compilation
+Exec=latexcraft %F
+TryExec=latexcraft
+Icon=latexcraft
+Terminal=false
+Categories=Office;Publishing;
+Keywords=latex;lyx;tex;document;editor;
+MimeType=application/x-lyx;
+StartupNotify=true

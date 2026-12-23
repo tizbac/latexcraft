@@ -43,6 +43,16 @@ latexcraft [--engine auto|pdflatex|xelatex|lualatex] [file.lyx|file.tex]
 
 On Linux the PDF is produced by invoking the system's LaTeX installation. If `pdflatex` is not installed, install TeX Live (or choose an engine you have). The generated PDF is written next to the `.lyx` file and opened with the desktop's PDF viewer when you use View (`Ctrl+R`).
 
+### Release packages
+
+Every GitHub release publishes, with a combined `SHA256SUMS.txt`:
+
+- **Windows**: `latexcraft-<ver>-windows-x86_64-setup.exe` (NSIS per-user installer with shortcuts, `.lyx` association and uninstaller) and `latexcraft-<ver>-windows-x86_64-portable.zip`.
+- **Linux**: `latexcraft_<ver>_amd64.deb`, `latexcraft-<ver>-1.x86_64.rpm` and `latexcraft-<ver>-linux-x86_64-portable.tar.gz`, containing `latexcraft`, `latexcraft-cli`, desktop entry, icons, examples and license. PDF compilation still uses the system TeX installation (`texlive-latex-base` recommended).
+- **Web**: `latexcraft-web-<ver>.zip`.
+
+Local packaging: `scripts/package-linux.sh` (requires `dpkg-deb` and `rpmbuild`) and `scripts/package-windows.ps1` (Windows + NSIS). CI builds and publishes all artifacts on `v*` tags via `.github/workflows/release.yml`.
+
 ### Command line
 
 ```bash
