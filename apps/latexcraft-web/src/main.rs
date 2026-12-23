@@ -89,7 +89,8 @@ mod web {
                             .ok()
                             .and_then(|v| v.as_string());
                         if let (Some(url), Some(token)) = (url, token) {
-                            *slot.borrow_mut() = Some(WebDavAccess { url, token });
+                            *slot.borrow_mut() =
+                                (!url.is_empty() && !token.is_empty()).then_some(WebDavAccess { url, token });
                             cache.borrow_mut().clear();
                             requested.borrow_mut().clear();
                             ctx_in.request_repaint();
