@@ -768,14 +768,13 @@ impl Exporter {
                 boxed_text
             }
             "Float" => {
-                let env = if n.variant().starts_with("figure") {
-                    "figure"
-                } else {
-                    "table"
-                };
                 let mut placement = String::new();
+                let mut alignment = String::new();
+                let mut wide = false;
+                let mut sideways = false;
                 for opt in &n.opts {
-                    if let Some(p) = opt.trim().strip_prefix("placement ") {
+                    let t = opt.trim();
+                    if let Some(p) = t.strip_prefix("placement ") {
                         placement = match p.trim() {
                             "document" | "default" => String::new(),
                             "top" => "t".to_string(),
@@ -785,9 +784,36 @@ impl Exporter {
                             "page" => "p".to_string(),
                             other => other.to_string(),
                         };
+                    } else if let Some(v) = t.strip_prefix("alignment ") {
+                        alignment = v.trim().to_string();
+                    } else if let Some(v) = t.strip_prefix("wide ") {
+                        wide = v.trim() == "true";
+                    } else if let Some(v) = t.strip_prefix("sideways ") {
+                        sideways = v.trim() == "true";
                     }
                 }
-                let inner = self.nested_inline_text(&n.blocks);
+                let base = if n.variant().starts_with("figure") {
+                    "figure"
+                } else {
+                    "table"
+                };
+                let env = if sideways {
+                    self.uses.insert("rotating");
+                    format!("sideways{base}")
+                } else if wide {
+                    format!("{base}*")
+                } else {
+                    base.to_string()
+                };
+                let mut inner = self.nested_inline_text(&n.blocks);
+                match alignment.as_str() {
+                    "left" => inner = format!("\\begin{{flushleft}}\n{inner}\n\\end{{flushleft}}"),
+                    "right" => {
+                        inner = format!("\\begin{{flushright}}\n{inner}\n\\end{{flushright}}")
+                    }
+                    "center" => inner = format!("\\begin{{center}}\n{inner}\n\\end{{center}}"),
+                    _ => {}
+                }
                 format!(
                     "\\begin{{{env}}}{}{}\n\\end{{{env}}}\n\n",
                     if placement.is_empty() {
@@ -973,7 +999,94 @@ impl Exporter {
                 }
             }
             "VSpace" => vspace_tex(&n.variant()),
-            "Index" => format!("\\index{{{}}}", self.nested_inline_text(&n.blocks)),
+            "FloatList" => match n.variant().trim() {
+                "figure" => "\\listoffigures".to_string(),
+                "table" => "\\listoftables".to_string(),
+                "listing" | "listings" => {
+                    self.uses.insert("listings");
+                    "\\lstlistoflistings".to_string()
+                }
+                other => format!("\\listof{{{other}}}{{List of {other}s}}"),
+            },
+            "Index" => {
+                let mut index_name = "idx".to_string();
+                let mut range = "none".to_string();
+                let mut pagefmt = "default".to_string();
+                for opt in &n.opts {
+                    let t = opt.trim();
+                    if let Some(v) = t.strip_prefix("range ") {
+                        range = v.trim().to_string();
+                    } else if let Some(v) = t.strip_prefix("pageformat ") {
+                        pagefmt = v.trim().to_string();
+                    }
+                }
+                let mut main = String::new();
+                let mut sortkey: Option<String> = None;
+                let mut subentries: Vec<String> = Vec::new();
+                let mut see: Option<String> = None;
+                let mut seealsos: Vec<String> = Vec::new();
+                for b in &n.blocks {
+                    for r in &b.runs {
+                        match r {
+                            Inline::Text { text, .. } => main.push_str(text),
+                            Inline::Nested(macro_inset) if macro_inset.name() == "IndexMacro" => {
+                                let value = macro_inset
+                                    .blocks
+                                    .iter()
+                                    .map(|blk| self.inlines(&blk.runs))
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                match macro_inset.variant() {
+                                    "sortkey" => sortkey = Some(value.trim().to_string()),
+                                    "subentry" => subentries.push(value.trim().to_string()),
+                                    "see" => see = Some(value.trim().to_string()),
+                                    "seealso" => seealsos.push(value.trim().to_string()),
+                                    _ => {}
+                                }
+                            }
+                            other => main.push_str(&self.inline(other)),
+                        }
+                    }
+                }
+                let main = main.trim().to_string();
+                let mut body = if let Some(key) = sortkey.filter(|k| !k.is_empty()) {
+                    format!("{key}@{main}")
+                } else {
+                    main
+                };
+                for sub in subentries {
+                    body.push('!');
+                    body.push_str(&sub);
+                }
+                let mut cmd = String::new();
+                if let Some(se) = see.filter(|s| !s.is_empty()) {
+                    cmd.push_str(&format!("see{{{se}}}"));
+                } else if !seealsos.is_empty() {
+                    cmd.push_str(&format!("seealso{{{}}}", seealsos.join(",")));
+                } else if pagefmt != "default" && !pagefmt.is_empty() {
+                    cmd.push_str(&pagefmt);
+                }
+                if range != "none" && !range.is_empty() {
+                    match range.as_str() {
+                        "start" => cmd.push('('),
+                        "end" => cmd.push(')'),
+                        _ => {}
+                    }
+                }
+                if !cmd.is_empty() {
+                    body.push('|');
+                    body.push_str(&cmd);
+                }
+                if let Some(idx) = n.kind.split_whitespace().nth(1) {
+                    index_name = idx.to_string();
+                }
+                if index_name != "idx" {
+                    self.uses.insert("splitidx");
+                    format!("\\sindex[{index_name}]{{{body}}}")
+                } else {
+                    format!("\\index{{{body}}}")
+                }
+            }
             "Argument" => self.nested_inline_text(&n.blocks),
             _ => self.nested_inline_text(&n.blocks),
         }
@@ -1313,8 +1426,18 @@ impl Exporter {
             out.push_str("\\usepackage{multirow}\n");
             out.push_str("\\usepackage{array}\n");
         }
+        if self.uses.contains("splitidx") {
+            out.push_str("\\usepackage{splitidx}\n");
+        }
+        if self.uses.contains("nomencl") {
+            out.push_str("\\usepackage{nomencl}\n");
+            out.push_str("\\makenomenclature\n");
+        }
         if self.uses.contains("tipa") {
             out.push_str("\\usepackage{tipa}\n");
+        }
+        if self.uses.contains("rotating") {
+            out.push_str("\\usepackage{rotating}\n");
         }
         if self.uses.contains("booktabs") {
             out.push_str("\\usepackage{booktabs}\n");
@@ -2005,7 +2128,15 @@ fn command_tex(cmd: &CommandInset, ex: &mut Exporter) -> String {
             let target = cmd.unquoted("target").unwrap_or_default();
             format!("\\url{{{target}}}")
         }
-        "toc" => "\\tableofcontents".to_string(),
+        "toc" => match latex_cmd.as_str() {
+            "lstlistoflistings" => {
+                ex.uses.insert("listings");
+                "\\lstlistoflistings".to_string()
+            }
+            "listoffigures" => "\\listoffigures".to_string(),
+            "listoftables" => "\\listoftables".to_string(),
+            _ => "\\tableofcontents".to_string(),
+        },
         "include" => {
             let file = cmd.unquoted("filename").unwrap_or_default();
             match latex_cmd.as_str() {
@@ -2099,12 +2230,45 @@ fn command_tex(cmd: &CommandInset, ex: &mut Exporter) -> String {
             }
         }
         "nomenclature" => {
+            ex.uses.insert("nomencl");
             let sym = cmd.unquoted("symbol").unwrap_or_default();
             let desc = cmd.unquoted("description").unwrap_or_default();
-            format!("\\nomenclature{{{sym}}}{{{desc}}}")
+            let prefix = cmd.unquoted("prefix").unwrap_or_default();
+            if prefix.trim().is_empty() {
+                format!("\\nomenclature{{{sym}}}{{{desc}}}")
+            } else {
+                format!("\\nomenclature[{}]{{{sym}}}{{{desc}}}", prefix.trim())
+            }
         }
-        "index_print" => "\\printindex".to_string(),
-        "nomencl_print" => "\\printnomenclature".to_string(),
+        "index_print" => {
+            let name = cmd.unquoted("name").unwrap_or_default();
+            let ty = cmd.unquoted("type").unwrap_or_default();
+            if !ty.is_empty() && ty != "idx" {
+                ex.uses.insert("splitidx");
+                format!("\\printindex[{ty}]")
+            } else if !name.is_empty() && name != "Index" {
+                format!("\\printindex[{ty}]")
+            } else {
+                "\\printindex".to_string()
+            }
+        }
+        "nomencl_print" => {
+            ex.uses.insert("nomencl");
+            let width = cmd.unquoted("set_width").unwrap_or_default();
+            if width == "custom" {
+                let w = cmd.unquoted("width").unwrap_or_default();
+                if w.trim().is_empty() {
+                    "\\printnomenclature".to_string()
+                } else {
+                    format!("\\printnomenclature[{}]", w.trim())
+                }
+            } else if width == "auto" {
+                // approximate auto widest label width with a sensible default
+                "\\printnomenclature".to_string()
+            } else {
+                "\\printnomenclature".to_string()
+            }
+        }
         "counter" => {
             let action = match latex_cmd.as_str() {
                 "addto" | "addtocounter" => "addto",

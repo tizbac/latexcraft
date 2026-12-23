@@ -2098,6 +2098,8 @@ impl Inline {
                         .unwrap_or("");
                     format!("[external: {}]", file.trim_matches('"'))
                 }
+                "FloatList" => format!("[list of {}]", n.variant()),
+                "IndexMacro" => format!("[index {}: {}]", n.variant(), nested_plain(n).trim()),
                 "IPA" | "ipa" => format!("[IPA: {}]", nested_plain(n).trim()),
                 "IPADeco" => format!("[IPA deco {}: {}]", n.variant(), nested_plain(n).trim()),
                 "script" => {

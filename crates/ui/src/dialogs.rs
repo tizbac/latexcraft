@@ -466,6 +466,10 @@ impl LatexApp {
                 self.float_kind = "figure".to_string();
                 self.float_caption.clear();
                 self.float_content.clear();
+                self.float_placement_mode = "document".to_string();
+                self.float_alignment_mode = "document".to_string();
+                self.float_wide = false;
+                self.float_sideways = false;
             }
             DialogKind::VSpace => {
                 self.vspace_kind = "medskip".to_string();
@@ -613,6 +617,14 @@ impl LatexApp {
             }
             DialogKind::CommandBuffer => {
                 self.command_output.clear();
+            }
+            DialogKind::Templates => {}
+            DialogKind::Examples => {}
+            DialogKind::Quotes => {
+                self.quote_kind = "eld".to_string();
+            }
+            DialogKind::CodeBlock => {
+                self.code_text.clear();
             }
             DialogKind::DocumentSettings => {
                 self.settings_class = self.doc.header.textclass();
@@ -954,10 +966,43 @@ impl LatexApp {
                 }
                 if let Some(target) = self.graphics_target.take() {
                     self.push_undo();
+                    let sync_source = g.clone();
                     if let Some(b) = self.formula_block_mut(&target.path, target.cell)
                         && let Some(slot) = b.runs.get_mut(target.index)
                     {
-                        *slot = Inline::Graphics(g);
+                        *slot = Inline::Graphics(g.clone());
+                    }
+                    if let Some(group) = g.group_id() {
+                        let shared = sync_source.clone();
+                        fn walk(blocks: &mut [Block], group: &str, shared: &GraphicsInset) {
+                            for b in blocks {
+                                for run in &mut b.runs {
+                                    match run {
+                                        Inline::Graphics(other) => {
+                                            if other.group_id().as_deref() == Some(group)
+                                                && other.filename() != shared.filename()
+                                            {
+                                                let filename = other.filename().unwrap_or_default();
+                                                let mut updated = shared.clone();
+                                                updated.set_filename(&filename);
+                                                *other = updated;
+                                            }
+                                        }
+                                        Inline::Nested(n) => walk(&mut n.blocks, group, shared),
+                                        Inline::Tabular { table } => {
+                                            for row in &mut table.rows {
+                                                for cell in row {
+                                                    walk(&mut cell.blocks, group, shared);
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                walk(&mut b.deeper, group, shared);
+                            }
+                        }
+                        walk(&mut self.doc.blocks, &group, &shared);
                     }
                     if let Some(top) = self.block(&target.path).cloned() {
                         let text = crate::editor::ui_text(&top);
@@ -1378,10 +1423,13 @@ impl LatexApp {
                 self.append_inline(Inline::Nested(NestedInset {
                     kind: format!("Float {env}"),
                     opts: vec![
-                        "placement document".into(),
-                        "alignment document".into(),
-                        "wide false".into(),
-                        "sideways false".into(),
+                        format!("placement {}", self.float_placement_mode),
+                        format!("alignment {}", self.float_alignment_mode),
+                        format!("wide {}", if self.float_wide { "true" } else { "false" }),
+                        format!(
+                            "sideways {}",
+                            if self.float_sideways { "true" } else { "false" }
+                        ),
                         "status open".into(),
                     ],
                     blocks,
@@ -1983,6 +2031,32 @@ impl LatexApp {
             }
             DialogKind::CommandBuffer => {
                 self.dialog = None;
+            }
+            DialogKind::Quotes => {
+                let kind = self.quote_kind.clone();
+                self.append_inline(Inline::Quotes {
+                    kind,
+                    fmt: CharFmt::default(),
+                });
+                self.status = "Quotation mark inserted".to_string();
+            }
+            DialogKind::CodeBlock => {
+                let code = self.code_text.clone();
+                if code.trim().is_empty() {
+                    return;
+                }
+                let mut b = Block::new("Verbatim");
+                b.set_plain_text(&code);
+                let pos = self
+                    .selected
+                    .clone()
+                    .unwrap_or_else(|| vec![self.doc.blocks.len().saturating_sub(1)]);
+                self.push_undo();
+                insert_after_public(&mut self.doc.blocks, &pos, b);
+                self.selected = Some(next_after_public(&pos, &self.doc.blocks));
+                self.dirty = true;
+                self.rebuild_cache();
+                self.status = "Verbatim code block inserted".to_string();
             }
             DialogKind::DocumentSettings => {
                 let class = self.settings_class.trim().to_string();
@@ -2631,6 +2705,10 @@ impl LatexApp {
             DialogKind::Preferences => "Preferences",
             DialogKind::Ipa => "Insert IPA",
             DialogKind::CommandBuffer => "Command Buffer",
+            DialogKind::Templates => "New from Template",
+            DialogKind::Examples => "Open Example",
+            DialogKind::Quotes => "Insert Quotation Marks",
+            DialogKind::CodeBlock => "Insert Code Block",
             DialogKind::Symbols => "Symbols",
             DialogKind::Space => "Insert Space",
             DialogKind::Box => "Insert Box",
@@ -3686,6 +3764,22 @@ impl LatexApp {
                                     if ui.button("Browse…").clicked() {
                                         self.backend.request_image(ctx);
                                     }
+                                    if ui.button("Edit Externally").clicked() {
+                                        let name = self.graphics_name.trim().to_string();
+                                        if name.is_empty() {
+                                            self.status = "No image file selected".to_string();
+                                        } else {
+                                            let path = self
+                                                .path
+                                                .as_deref()
+                                                .and_then(std::path::Path::parent)
+                                                .map(|dir| dir.join(&name))
+                                                .unwrap_or_else(|| std::path::PathBuf::from(&name));
+                                            let s = path.to_string_lossy().to_string();
+                                            self.backend.open_external_path(&s);
+                                            self.status = format!("Opened {s} externally");
+                                        }
+                                    }
                                 });
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.graphics_name)
@@ -4623,6 +4717,45 @@ impl LatexApp {
                                     self.float_kind = value.to_string();
                                 }
                             }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Placement:");
+                            egui::ComboBox::from_id_salt("float_placement_combo")
+                                .selected_text(self.float_placement_mode.clone())
+                                .show_ui(ui, |ui| {
+                                    for v in [
+                                        "document", "top", "bottom", "here",
+                                        "here_definitely", "page",
+                                    ] {
+                                        if ui
+                                            .selectable_label(
+                                                self.float_placement_mode == v,
+                                                v,
+                                            )
+                                            .clicked()
+                                        {
+                                            self.float_placement_mode = v.to_string();
+                                        }
+                                    }
+                                });
+                            ui.label("Alignment:");
+                            egui::ComboBox::from_id_salt("float_alignment_combo")
+                                .selected_text(self.float_alignment_mode.clone())
+                                .show_ui(ui, |ui| {
+                                    for v in ["document", "left", "center", "right"] {
+                                        if ui
+                                            .selectable_label(
+                                                self.float_alignment_mode == v,
+                                                v,
+                                            )
+                                            .clicked()
+                                        {
+                                            self.float_alignment_mode = v.to_string();
+                                        }
+                                    }
+                                });
+                            ui.checkbox(&mut self.float_wide, "Span columns");
+                            ui.checkbox(&mut self.float_sideways, "Rotate sideways");
                         });
                         ui.label("Content (placed above the caption):");
                         ui.add(
@@ -5950,6 +6083,82 @@ impl LatexApp {
                             }
                         });
                         ui.label(RichText::new(&self.command_output).small().color(self.palette.muted));
+                    }
+                    DialogKind::Templates => {
+                        ui.label("Choose a document template:");
+                        for (name, desc) in [
+                            ("Article", "Article class with title, author and date"),
+                            ("Report", "Report class with chapters"),
+                            ("Book", "Book class"),
+                            ("Letter", "Letter class"),
+                            ("Beamer", "Beamer presentation"),
+                        ] {
+                            if ui
+                                .button(format!("{name} — {desc}"))
+                                .clicked()
+                            {
+                                actions.push(Action::NewFromTemplate(name.to_string()));
+                                actions.push(Action::CloseDialog);
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            actions.push(Action::CloseDialog);
+                        }
+                    }
+                    DialogKind::Examples => {
+                        ui.label("Open a bundled example document:");
+                        if ui.button("Sample LaTeXCraft document").clicked() {
+                            actions.push(Action::OpenExample("sample".to_string()));
+                            actions.push(Action::CloseDialog);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            actions.push(Action::CloseDialog);
+                        }
+                    }
+                    DialogKind::Quotes => {
+                        ui.label("Quotation mark style:");
+                        egui::Grid::new("quotes_grid").num_columns(2).show(ui, |ui| {
+                            for (value, label) in [
+                                ("eld", "English double left (“)"),
+                                ("erd", "English double right (”)"),
+                                ("els", "English single left (‘)"),
+                                ("ers", "English single right (’)"),
+                                ("gld", "German double left („)"),
+                                ("grd", "German double right (“)"),
+                                ("fld", "French double left («)"),
+                                ("frd", "French double right (»)"),
+                            ] {
+                                if ui.selectable_label(self.quote_kind == value, label).clicked() {
+                                    self.quote_kind = value.to_string();
+                                }
+                                ui.end_row();
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
+                    }
+                    DialogKind::CodeBlock => {
+                        ui.label("Verbatim code:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.code_text)
+                                .font(egui::FontId::monospace(12.0))
+                                .desired_rows(10)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("OK").clicked() {
+                                actions.push(Action::ConfirmDialog);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                actions.push(Action::CloseDialog);
+                            }
+                        });
                     }
                     DialogKind::Find => {}
                     DialogKind::UnsavedChanges { action } => {

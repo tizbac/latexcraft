@@ -198,6 +198,10 @@ pub enum DialogKind {
     Preferences,
     Ipa,
     CommandBuffer,
+    Templates,
+    Examples,
+    Quotes,
+    CodeBlock,
     UnsavedChanges {
         action: UnsavedAction,
     },
@@ -289,6 +293,13 @@ pub enum Action {
     },
     ExecuteCommand,
     ToggleSplit,
+    CloseDocument,
+    CloseAllDocuments,
+    NewFromTemplate(String),
+    OpenExample(String),
+    CopyParagraph,
+    CutParagraph,
+    PasteParagraph,
     ApplyDocumentSettings {
         textclass: String,
         language: String,
@@ -446,6 +457,10 @@ pub struct LatexApp {
     pub float_kind: String,
     pub float_caption: String,
     pub float_content: String,
+    pub float_placement_mode: String,
+    pub float_alignment_mode: String,
+    pub float_wide: bool,
+    pub float_sideways: bool,
     pub vspace_kind: String,
     pub vspace_length: String,
     pub vspace_keep: bool,
@@ -628,6 +643,9 @@ pub struct LatexApp {
     pub show_toolbar_table: bool,
     pub show_toolbar_review: bool,
     pub show_toolbar_vcs: bool,
+    pub block_clipboard: Option<Block>,
+    pub quote_kind: String,
+    pub code_text: String,
     pub inactive_docs: Vec<DocTab>,
     allow_close: bool,
 }
@@ -750,6 +768,10 @@ impl LatexApp {
             float_kind: "figure".to_string(),
             float_caption: String::new(),
             float_content: String::new(),
+            float_placement_mode: "document".to_string(),
+            float_alignment_mode: "document".to_string(),
+            float_wide: false,
+            float_sideways: false,
             vspace_kind: "medskip".to_string(),
             vspace_length: "1em".to_string(),
             vspace_keep: false,
@@ -932,6 +954,9 @@ impl LatexApp {
             show_toolbar_table: false,
             show_toolbar_review: false,
             show_toolbar_vcs: false,
+            block_clipboard: None,
+            quote_kind: "eld".to_string(),
+            code_text: String::new(),
             inactive_docs: Vec::new(),
             allow_close: false,
         };
@@ -1237,6 +1262,28 @@ impl LatexApp {
         self.graphics_target = None;
         self.rebuild_cache();
         self.status = format!("Switched to {}", self.file_name);
+    }
+
+    fn close_document(&mut self) {
+        if !self.inactive_docs.is_empty() {
+            self.switch_to_tab(0);
+            self.inactive_docs.remove(0);
+            return;
+        }
+        self.doc = Document::new();
+        self.path = None;
+        self.file_name = "Untitled.lyx".to_string();
+        self.dirty = false;
+        self.undo.clear();
+        self.redo.clear();
+        self.selected = Some(vec![0]);
+        self.focus_prev = None;
+        self.inline_formula = None;
+        self.focus_request = None;
+        self.selected_cell = None;
+        self.graphics_target = None;
+        self.rebuild_cache();
+        self.status = "Document closed".to_string();
     }
 
     fn reset_document(&mut self) {
@@ -1822,6 +1869,88 @@ impl LatexApp {
                     self.command_output = format!("Executed: {cmd}");
                     self.handle_actions(ctx, actions);
                 }
+                Action::CloseDocument => self.close_document(),
+                Action::CloseAllDocuments => {
+                    self.inactive_docs.clear();
+                    self.close_document();
+                    self.status = "All documents closed".to_string();
+                }
+                Action::NewFromTemplate(name) => {
+                    self.stash_current();
+                    self.doc = Document::new();
+                    self.path = None;
+                    self.file_name = format!("{}.lyx", name.to_lowercase().replace(' ', "-"));
+                    self.dirty = true;
+                    self.doc.header.set("textclass", &name.to_lowercase());
+                    if name == "Beamer" {
+                        self.doc.blocks.clear();
+                        let mut b = Block::new("Title");
+                        b.set_plain_text("Presentation Title");
+                        self.doc.blocks.push(b);
+                    } else {
+                        self.doc.blocks.clear();
+                        let mut title = Block::new("Title");
+                        title.set_plain_text("Untitled");
+                        let mut author = Block::new("Author");
+                        author.set_plain_text("Author");
+                        let mut date = Block::new("Date");
+                        date.set_plain_text("\today");
+                        self.doc.blocks.push(title);
+                        self.doc.blocks.push(author);
+                        self.doc.blocks.push(date);
+                        self.doc.blocks.push(Block::new("Standard"));
+                    }
+                    self.undo.clear();
+                    self.redo.clear();
+                    self.selected = Some(vec![0]);
+                    self.rebuild_cache();
+                    self.status = format!("New document from template {name}");
+                }
+                Action::OpenExample(name) => {
+                    if name == "sample" {
+                        let text = include_str!("../../../examples/sample.lyx");
+                        self.load_opened(OpenedFile {
+                            name: "sample.lyx".to_string(),
+                            bytes: text.as_bytes().to_vec(),
+                            path: None,
+                        });
+                    }
+                }
+                Action::CopyParagraph => {
+                    if let Some(b) = self.selected_block() {
+                        self.block_clipboard = Some(b.clone());
+                        self.status = "Paragraph copied".to_string();
+                    }
+                }
+                Action::CutParagraph => {
+                    if let Some(b) = self.selected_block() {
+                        self.block_clipboard = Some(b.clone());
+                        if self.doc.blocks.len() + count_nested(&self.doc.blocks) > 1 {
+                            if let Some(path) = self.selected.clone() {
+                                self.push_undo();
+                                remove_block(&mut self.doc.blocks, &path);
+                                if self.doc.blocks.is_empty() {
+                                    self.doc.blocks.push(Block::new("Standard"));
+                                }
+                                self.selected = Some(vec![0]);
+                                self.dirty = true;
+                                self.rebuild_cache();
+                                self.status = "Paragraph cut".to_string();
+                            }
+                        }
+                    }
+                }
+                Action::PasteParagraph => {
+                    if let Some(block) = self.block_clipboard.clone() {
+                        let pos = self.selected.clone().unwrap_or_else(|| vec![0]);
+                        self.push_undo();
+                        insert_block_after(&mut self.doc.blocks, &pos, block);
+                        self.selected = Some(next_path(&pos, &self.doc.blocks));
+                        self.dirty = true;
+                        self.rebuild_cache();
+                        self.status = "Paragraph pasted".to_string();
+                    }
+                }
                 Action::ToggleSplit => {
                     self.split_view = !self.split_view;
                     self.status = if self.split_view {
@@ -2345,7 +2474,23 @@ impl LatexApp {
                 egui::MenuBar::new().ui(ui, |ui| {
                     ui.menu_button("File", |ui| {
                         Self::menu_item(ui, actions, "New", "Ctrl+N", Action::New);
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "New from Template…",
+                            "",
+                            Action::OpenDialog(DialogKind::Templates),
+                        );
                         Self::menu_item(ui, actions, "Open…", "Ctrl+O", Action::Open);
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Open Example…",
+                            "",
+                            Action::OpenDialog(DialogKind::Examples),
+                        );
+                        Self::menu_item(ui, actions, "Close", "", Action::CloseDocument);
+                        Self::menu_item(ui, actions, "Close All", "", Action::CloseAllDocuments);
                         if !self.recent.is_empty() {
                             ui.menu_button("Open Recent", |ui| {
                                 let recent = self.recent.clone();
@@ -2406,6 +2551,10 @@ impl LatexApp {
                     ui.menu_button("Edit", |ui| {
                         Self::menu_item(ui, actions, "Undo", "Ctrl+Z", Action::Undo);
                         Self::menu_item(ui, actions, "Redo", "Ctrl+Y", Action::Redo);
+                        ui.separator();
+                        Self::menu_item(ui, actions, "Cut Paragraph", "", Action::CutParagraph);
+                        Self::menu_item(ui, actions, "Copy Paragraph", "", Action::CopyParagraph);
+                        Self::menu_item(ui, actions, "Paste Paragraph", "", Action::PasteParagraph);
                         ui.separator();
                         Self::menu_item(
                             ui,
@@ -2832,6 +2981,9 @@ impl LatexApp {
                                 ("Breakable Slash", "breakableslash"),
                                 ("Menu Separator", "menuseparator"),
                                 ("Soft Hyphen", "softhyphen"),
+                                ("Hyphenation Point", "hyphenation"),
+                                ("Optional Line Break", "allowbreak"),
+                                ("Ligature Break", "ligaturebreak"),
                             ] {
                                 if ui.button(label).clicked() {
                                     actions.push(Action::InsertInline(Inline::SpecialChar {
@@ -2842,6 +2994,10 @@ impl LatexApp {
                                 }
                             }
                             ui.separator();
+                            if ui.button("Quotation Marks…").clicked() {
+                                actions.push(Action::OpenDialog(DialogKind::Quotes));
+                                ui.close();
+                            }
                             if ui.button("IPA…").clicked() {
                                 actions.push(Action::OpenDialog(DialogKind::Ipa));
                                 ui.close();
@@ -3070,6 +3226,13 @@ impl LatexApp {
                             "TeX Code…",
                             "Ctrl+L",
                             Action::OpenDialog(DialogKind::TexCode),
+                        );
+                        Self::menu_item(
+                            ui,
+                            actions,
+                            "Code Block…",
+                            "",
+                            Action::OpenDialog(DialogKind::CodeBlock),
                         );
                         Self::menu_item(
                             ui,
