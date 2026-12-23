@@ -929,6 +929,13 @@ impl LatexApp {
                                 let mut insert_col_right = false;
                                 let mut rem_row = false;
                                 let mut rem_col = false;
+                                let mut copy_row = false;
+                                let mut copy_col = false;
+                                let mut move_row_up = false;
+                                let mut move_row_down = false;
+                                let mut move_col_left = false;
+                                let mut move_col_right = false;
+                                let mut set_align: Option<String> = None;
                                 let mut delete_table = false;
                                 let selected_here = self.selected_cell;
                                 let palette = self.palette.clone();
@@ -1197,6 +1204,35 @@ impl LatexApp {
                                                     insert_row_above = true;
                                                 }
                                                 if ui
+                                                    .small_button("Copy Row")
+                                                    .on_hover_text("Copy the current row below itself")
+                                                    .clicked()
+                                                {
+                                                    copy_row = true;
+                                                }
+                                                if ui
+                                                    .small_button("↑ Row")
+                                                    .on_hover_text("Move the current row up")
+                                                    .clicked()
+                                                {
+                                                    move_row_up = true;
+                                                }
+                                                if ui
+                                                    .small_button("↓ Row")
+                                                    .on_hover_text("Move the current row down")
+                                                    .clicked()
+                                                {
+                                                    move_row_down = true;
+                                                }
+                                                if ui
+                                                    .small_button("− Row")
+                                                    .on_hover_text("Delete the current row")
+                                                    .clicked()
+                                                {
+                                                    rem_row = true;
+                                                }
+                                                ui.separator();
+                                                if ui
                                                     .small_button("+ Column Right")
                                                     .on_hover_text("Insert an empty column right of the current cell")
                                                     .clicked()
@@ -1211,11 +1247,25 @@ impl LatexApp {
                                                     insert_col_left = true;
                                                 }
                                                 if ui
-                                                    .small_button("− Row")
-                                                    .on_hover_text("Delete the current row")
+                                                    .small_button("Copy Col")
+                                                    .on_hover_text("Copy the current column to its right")
                                                     .clicked()
                                                 {
-                                                    rem_row = true;
+                                                    copy_col = true;
+                                                }
+                                                if ui
+                                                    .small_button("← Col")
+                                                    .on_hover_text("Move the current column left")
+                                                    .clicked()
+                                                {
+                                                    move_col_left = true;
+                                                }
+                                                if ui
+                                                    .small_button("→ Col")
+                                                    .on_hover_text("Move the current column right")
+                                                    .clicked()
+                                                {
+                                                    move_col_right = true;
                                                 }
                                                 if ui
                                                     .small_button("− Column")
@@ -1224,6 +1274,57 @@ impl LatexApp {
                                                 {
                                                     rem_col = true;
                                                 }
+                                            });
+                                            ui.horizontal_wrapped(|ui| {
+                                                let align_col = selected_here
+                                                    .map(|(_, c, _)| c)
+                                                    .unwrap_or(cols.saturating_sub(1))
+                                                    .min(cols.saturating_sub(1));
+                                                let current_align = table
+                                                    .columns
+                                                    .get(align_col)
+                                                    .map(|tag| {
+                                                        if tag.contains("alignment=\"left\"") {
+                                                            "left"
+                                                        } else if tag.contains("alignment=\"right\"") {
+                                                            "right"
+                                                        } else if tag.contains("alignment=\"block\"") {
+                                                            "block"
+                                                        } else if tag.contains("alignment=\"decimal\"") {
+                                                            "decimal"
+                                                        } else {
+                                                            "center"
+                                                        }
+                                                    })
+                                                    .unwrap_or("center");
+                                                ui.label("Align column:");
+                                                egui::ComboBox::from_id_salt("table_col_align_combo")
+                                                    .selected_text(match current_align {
+                                                        "left" => "Left",
+                                                        "right" => "Right",
+                                                        "block" => "Justified",
+                                                        "decimal" => "At decimal separator",
+                                                        _ => "Center",
+                                                    })
+                                                    .show_ui(ui, |ui| {
+                                                        for (value, label) in [
+                                                            ("left", "Left"),
+                                                            ("center", "Center"),
+                                                            ("right", "Right"),
+                                                            ("block", "Justified"),
+                                                            ("decimal", "At decimal separator"),
+                                                        ] {
+                                                            if ui
+                                                                .selectable_label(
+                                                                    current_align == value,
+                                                                    label,
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                set_align = Some(value.to_string());
+                                                            }
+                                                        }
+                                                    });
                                                 ui.separator();
                                                 if ui.small_button("Delete table").clicked() {
                                                     delete_table = true;
@@ -1265,6 +1366,13 @@ impl LatexApp {
                                     || insert_col_right
                                     || rem_row
                                     || rem_col
+                                    || copy_row
+                                    || copy_col
+                                    || move_row_up
+                                    || move_row_down
+                                    || move_col_left
+                                    || move_col_right
+                                    || set_align.is_some()
                                 {
                                     if !(table_focus && self.focus_prev.as_ref() == Some(&path)) {
                                         self.push_undo();
@@ -1330,6 +1438,47 @@ impl LatexApp {
                                             cell.1 = cell.1.min(table.cols().saturating_sub(1));
                                             cell.2 = 0;
                                         }
+                                    }
+                                    if copy_row && table.copy_row(target_row) {
+                                        if keep_selection {
+                                            self.selected_cell = Some((
+                                                (target_row + 1).min(table.rows.len().saturating_sub(1)),
+                                                target_col.min(table.cols().saturating_sub(1)),
+                                                0,
+                                            ));
+                                        }
+                                    }
+                                    if copy_col && table.copy_col(target_col) {
+                                        if keep_selection {
+                                            self.selected_cell = Some((
+                                                target_row.min(table.rows.len().saturating_sub(1)),
+                                                (target_col + 1).min(table.cols().saturating_sub(1)),
+                                                0,
+                                            ));
+                                        }
+                                    }
+                                    if move_row_up && table.move_row_up(target_row) {
+                                        if let Some(cell) = &mut self.selected_cell {
+                                            cell.0 = cell.0.saturating_sub(1);
+                                        }
+                                    }
+                                    if move_row_down && table.move_row_down(target_row) {
+                                        if let Some(cell) = &mut self.selected_cell {
+                                            cell.0 = (cell.0 + 1).min(table.rows.len().saturating_sub(1));
+                                        }
+                                    }
+                                    if move_col_left && table.move_col_left(target_col) {
+                                        if let Some(cell) = &mut self.selected_cell {
+                                            cell.1 = cell.1.saturating_sub(1);
+                                        }
+                                    }
+                                    if move_col_right && table.move_col_right(target_col) {
+                                        if let Some(cell) = &mut self.selected_cell {
+                                            cell.1 = (cell.1 + 1).min(table.cols().saturating_sub(1));
+                                        }
+                                    }
+                                    if let Some(align) = set_align.as_deref() {
+                                        table.set_column_alignment(target_col, align);
                                     }
                                     table.sync_tags();
                                     table_changed = true;

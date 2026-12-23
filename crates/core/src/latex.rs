@@ -561,7 +561,8 @@ impl Exporter {
             match align.as_str() {
                 "left" => spec.push('l'),
                 "right" => spec.push('r'),
-                "center" => spec.push('c'),
+                "decimal" => spec.push_str("r@{.}l"),
+                "block" | "center" => spec.push('c'),
                 _ => spec.push('l'),
             }
         }

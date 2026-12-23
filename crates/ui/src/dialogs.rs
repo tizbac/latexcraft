@@ -1540,6 +1540,8 @@ impl LatexApp {
                                         ("left", "Left"),
                                         ("center", "Center"),
                                         ("right", "Right"),
+                                        ("block", "Justified"),
+                                        ("decimal", "At decimal separator"),
                                     ] {
                                         if ui
                                             .selectable_label(self.table_align == value, label)

@@ -624,3 +624,35 @@ fn reference_citation_include_and_note_exports() {
                 && c.unquoted("before").as_deref() == Some("see")
     )));
 }
+
+#[test]
+fn table_copy_move_and_column_alignment() {
+    let mut table = Table::new(2, 2);
+    table.set_cell_text(0, 0, "A");
+    table.set_cell_text(0, 1, "B");
+    table.set_cell_text(1, 0, "C");
+    table.set_cell_text(1, 1, "D");
+    assert!(table.copy_row(0));
+    assert_eq!(table.rows(), 3);
+    assert_eq!(table.cell_text(1, 0), "A");
+    assert_eq!(table.cell_text(1, 1), "B");
+    assert!(table.copy_col(1));
+    assert_eq!(table.cols(), 3);
+    assert_eq!(table.cell_text(0, 2), "B");
+    assert!(table.move_row_up(2));
+    assert_eq!(table.cell_text(1, 0), "C");
+    assert!(table.move_row_down(1));
+    assert_eq!(table.cell_text(2, 0), "C");
+    assert!(table.move_col_left(2));
+    assert_eq!(table.cols(), 3);
+    assert!(table.move_col_right(0));
+    assert!(table.set_column_alignment(0, "decimal"));
+    assert!(table.columns[0].contains("alignment=\"decimal\""));
+    assert!(table.rows[0][0].open_tag.contains("alignment=\"decimal\""));
+    table.set_column_alignment(1, "justify");
+    assert!(table.columns[1].contains("alignment=\"block\""));
+    let mut doc = Document::new();
+    doc.blocks[0].runs.push(Inline::Tabular { table });
+    let tex = export_latex(&doc);
+    assert!(tex.contains("r@{.}l"), "{tex}");
+}

@@ -1241,10 +1241,98 @@ impl Table {
         true
     }
 
-    /// Set the LaTeX alignment of one column (left/center/right) on the column and cells.
+    /// Copy a row and insert it immediately below.
+    pub fn copy_row(&mut self, at: usize) -> bool {
+        let Some(row) = self.rows.get(at).cloned() else {
+            return false;
+        };
+        let insert_at = (at + 1).min(self.rows.len());
+        self.rows.insert(insert_at, row);
+        self.sync_tags();
+        true
+    }
+
+    /// Copy a column and insert it immediately to the right.
+    pub fn copy_col(&mut self, at: usize) -> bool {
+        let cols = self.cols();
+        if at >= cols {
+            return false;
+        }
+        let template = self.columns.get(at).cloned().unwrap_or_else(|| {
+            "<column alignment=\"center\" valignment=\"top\" width=\"0pt\">".to_string()
+        });
+        let insert_at = (at + 1).min(self.columns.len());
+        self.columns.insert(insert_at, template);
+        for row in &mut self.rows {
+            if let Some(cell) = row.get(at).cloned() {
+                let cell_at = (at + 1).min(row.len());
+                row.insert(cell_at, cell);
+            }
+        }
+        self.sync_tags();
+        true
+    }
+
+    /// Move a row one position up; returns whether anything moved.
+    pub fn move_row_up(&mut self, at: usize) -> bool {
+        if at == 0 || at >= self.rows.len() {
+            return false;
+        }
+        self.rows.swap(at, at - 1);
+        self.sync_tags();
+        true
+    }
+
+    /// Move a row one position down; returns whether anything moved.
+    pub fn move_row_down(&mut self, at: usize) -> bool {
+        if at + 1 >= self.rows.len() {
+            return false;
+        }
+        self.rows.swap(at, at + 1);
+        self.sync_tags();
+        true
+    }
+
+    /// Move a column one position left.
+    pub fn move_col_left(&mut self, at: usize) -> bool {
+        if at == 0 || at >= self.cols() {
+            return false;
+        }
+        if at < self.columns.len() {
+            self.columns.swap(at, at - 1);
+        }
+        for row in &mut self.rows {
+            if at < row.len() {
+                row.swap(at, at - 1);
+            }
+        }
+        self.sync_tags();
+        true
+    }
+
+    /// Move a column one position right.
+    pub fn move_col_right(&mut self, at: usize) -> bool {
+        if at + 1 >= self.cols() {
+            return false;
+        }
+        if at + 1 < self.columns.len() {
+            self.columns.swap(at, at + 1);
+        }
+        for row in &mut self.rows {
+            if at + 1 < row.len() {
+                row.swap(at, at + 1);
+            }
+        }
+        self.sync_tags();
+        true
+    }
+
+    /// Set the LaTeX alignment of one column (left/center/right/block/decimal) on the
+    /// column and cells. `justify` is accepted as an alias for LyX's `block`.
     pub fn set_column_alignment(&mut self, col: usize, alignment: &str) {
         let alignment = match alignment {
-            "left" | "right" | "center" => alignment,
+            "left" | "right" | "center" | "block" | "decimal" => alignment,
+            "justify" | "justified" => "block",
             _ => "center",
         };
         if let Some(line) = self.columns.get_mut(col) {
