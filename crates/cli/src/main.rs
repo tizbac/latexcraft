@@ -13,7 +13,7 @@ macro_rules! outln {
 #[command(
     name = "latexcraft-cli",
     version,
-    about = "Convert, inspect and compile LyX documents with the system LaTeX"
+    about = "Convert, inspect and compile LaTeXCraft documents with the system LaTeX"
 )]
 struct Args {
     #[command(subcommand)]
@@ -62,7 +62,7 @@ enum Command {
     },
     /// Print a summary of a .lyx or .tex document
     Inspect { input: PathBuf },
-    /// Create a new LyX document
+    /// Create a new LaTeXCraft document
     New {
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -71,7 +71,7 @@ enum Command {
         #[arg(long)]
         author: Option<String>,
     },
-    /// List supported commands and LyX-compatible shortcuts
+    /// List supported commands and LaTeXCraft shortcuts
     Commands,
 }
 
