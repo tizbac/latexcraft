@@ -1057,7 +1057,7 @@ fn ipa_and_extended_info_exports() {
         "yes",
         "article",
         "Ctrl+S",
-        "LaTeXCraft 0.1.1",
+        concat!("LaTeXCraft ", env!("CARGO_PKG_VERSION")),
     ] {
         assert!(tex.contains(expected), "missing {expected:?} in:\n{tex}");
     }
